@@ -144,6 +144,14 @@ if [ ! -t 1 ]; then
     echo "[gen-secret] 注意：stdout 不是终端，输出含明文密钥；重定向到文件请自行 umask 077" >&2
 fi
 
+# LiveKit（可选）：SFU 用官方合成键 LIVEKIT_KEYS，backend 用分开的 key/secret 签发 token。
+LIVEKIT_API_KEY="$(get LKM_LIVEKIT_API_KEY)"
+LIVEKIT_API_SECRET="$(get LKM_LIVEKIT_API_SECRET)"
+if [ -n "${LIVEKIT_API_KEY}${LIVEKIT_API_SECRET}" ] && \
+    { [ -z "$LIVEKIT_API_KEY" ] || [ -z "$LIVEKIT_API_SECRET" ]; }; then
+    echo "[gen-secret] 警告：LiveKit 只配了 key/secret 之一，通话将不可用（两把须同时提供）" >&2
+fi
+
 cat <<YAML
 apiVersion: v1
 kind: Secret
@@ -161,6 +169,10 @@ stringData:
   LKM_TINODE_TOKEN_KEY: "$(get_dq LKM_TINODE_TOKEN_KEY)"
   LKM_TINODE_UID_KEY: "$(get_dq LKM_TINODE_UID_KEY)"
   LKM_TINODE_AUTH_TOKEN: "$(get_dq LKM_TINODE_AUTH_TOKEN)"
+  # LiveKit（可选组件）：backend 用分开的键，SFU 用官方 `<key>: <secret>` 单值格式。
+  LKM_LIVEKIT_API_KEY: "$(yaml_dq "$LIVEKIT_API_KEY")"
+  LKM_LIVEKIT_API_SECRET: "$(yaml_dq "$LIVEKIT_API_SECRET")"
+  LIVEKIT_KEYS: "$(yaml_dq "$LIVEKIT_API_KEY"): $(yaml_dq "$LIVEKIT_API_SECRET")"
   LKM_GITHUB_CLIENT_SECRET: "$(get_dq LKM_GITHUB_CLIENT_SECRET)"
   LKM_SEARCH_MEILI_API_KEY: "$(get_dq LKM_SEARCH_MEILI_API_KEY)"
   LKM_SEARCH_OPENSEARCH_PASSWORD: "$(get_dq LKM_SEARCH_OPENSEARCH_PASSWORD)"

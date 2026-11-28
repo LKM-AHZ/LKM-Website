@@ -1,0 +1,95 @@
+# LiveKit：聊天通话的 WebRTC SFU（可选组件，replicas: 0 默认不部署）。
+#
+# 与 compose 的 livekit 服务同构，共用 deploy/livekit/livekit.yaml 配置文件。
+# 启用前：
+#   1. 在 .env 配 LKM_LIVEKIT_API_KEY / LKM_LIVEKIT_API_SECRET（≥32 字符）并重新
+#      `sh deploy/k8s/gen-secret.sh | kubectl apply -f -`（新键 LIVEKIT_KEYS）；
+#   2. 把本文件 replicas 改为 1；
+#   3. 覆盖 LKM_LIVEKIT_PUBLIC_URL（base 是 ws://localhost:7880，生产应为 wss://域名）；
+#   4. 对外暴露：客户端直连信令 7880，媒体走 7881/tcp 与 7882/udp（UDP 需 LoadBalancer
+#      或 NodePort + 云防火墙放行；Ingress 只适合 TCP 信令，不适合 UDP）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: livekit
+  labels:
+    app.kubernetes.io/name: livekit
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  selector:
+    app.kubernetes.io/name: livekit
+  ports:
+    - name: signal
+      port: 7880
+      targetPort: signal
+    - name: rtc-tcp
+      port: 7881
+      targetPort: rtc-tcp
+    - name: rtc-udp
+      port: 7882
+      targetPort: rtc-udp
+      protocol: UDP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: livekit
+  labels:
+    app.kubernetes.io/name: livekit
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  # 可选组件：默认 0 副本；启用方式见文件头。
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: livekit
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: livekit
+        app.kubernetes.io/component: infra
+        app.kubernetes.io/part-of: lkm
+    spec:
+      containers:
+        - name: livekit
+          image: livekit/livekit-server:latest
+          imagePullPolicy: IfNotPresent
+          args: ['--config', '/etc/livekit/livekit.yaml']
+          env:
+            # gen-secret.sh 把两把密钥拼成官方要求的 `<key>: <secret>` 单值。
+            - name: LIVEKIT_KEYS
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: LIVEKIT_KEYS }
+          ports:
+            - name: signal
+              containerPort: 7880
+            - name: rtc-tcp
+              containerPort: 7881
+            - name: rtc-udp
+              containerPort: 7882
+              protocol: UDP
+          volumeMounts:
+            - name: config
+              mountPath: /etc/livekit
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /
+              port: signal
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: signal
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: config
+          configMap:
+            name: livekit-config

@@ -512,6 +512,29 @@ services:
     networks:
       - lkm
 
+  # LiveKit 音视频（可选：`--profile call`）：聊天通话的媒体面。
+  # 客户端直连 7880/ws（**不经 APISIX**：WebRTC UDP 无法走 HTTP 网关），公网部署需在
+  # 防火墙放行 7880/tcp、7881/tcp、7882/udp。启用前在 .env 配好
+  # LKM_LIVEKIT_API_KEY / LKM_LIVEKIT_API_SECRET（≥32 字符）与 LKM_LIVEKIT_PUBLIC_URL。
+  # 刻意用 `:-` 而非 `:?`：profile 服务用必填插值会让未启该 profile 的
+  # `docker compose config` 直接报错（与 meilisearch 同一处坑）。
+  livekit:
+    image: ${LKM_LIVEKIT_IMAGE:-livekit/livekit-server:latest}
+    profiles: ['call']
+    command: --config /etc/livekit/livekit.yaml
+    environment:
+      # 官方格式：`<api_key>: <secret>`（冒号后必须有空格）；缺任一项容器拒绝启动。
+      LIVEKIT_KEYS: "${LKM_LIVEKIT_API_KEY:-}: ${LKM_LIVEKIT_API_SECRET:-}"
+    volumes:
+      - ./deploy/livekit/livekit.yaml:/etc/livekit/livekit.yaml:ro
+    ports:
+      - "7880:7880/tcp"
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+    restart: ${LKM_RESTART_POLICY:-no}
+    networks:
+      - lkm
+
   # L2 缓存 / 跨进程锁 / 限流 / pub-sub 后端。默认 Redis 7；整套可换成 Dragonfly
   # （RESP 兼容，应用零改动——唯一客户端是 LKM-service/app/core/redis.py 的 from_url）。
   # 切换只动下面三个变量，Service 名与 redis://redis:6379/0 不变；见 .env.example
@@ -799,6 +822,12 @@ services:
       # bot → backend 服务身份（反方向，与上面两行不共用密钥）：LKM-bot 上传媒体、读文件库时
       # 带这把 Bearer。留空 = /api/v1/internal/* 全部 401（该面关闭，不会退化成公开可写存储）。
       LKM_BOT_INTERNAL_TOKEN: ${LKM_BOT_INTERNAL_TOKEN:-}
+      # 通话（LiveKit）：容器内调用走服务名；PUBLIC_URL 是下发给客户端的 ws(s) 地址。
+      # 三项留空 = `/chat/realtime/*` 返回 503（fail-closed），不影响其余功能。
+      LKM_LIVEKIT_URL: ${LKM_LIVEKIT_URL:-http://livekit:7880}
+      LKM_LIVEKIT_PUBLIC_URL: ${LKM_LIVEKIT_PUBLIC_URL:-}
+      LKM_LIVEKIT_API_KEY: ${LKM_LIVEKIT_API_KEY:-}
+      LKM_LIVEKIT_API_SECRET: ${LKM_LIVEKIT_API_SECRET:-}
       LKM_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-lkmadmin}
       LKM_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?生产需设置 MINIO_ROOT_PASSWORD}
       # LKM_FILES_STORE_DIR 仅作迁移脚本参考；运行时对象存于 MinIO（本地路径可保留供迁移读取）

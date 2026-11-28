@@ -26,6 +26,8 @@ resources:
   - infra/redis.yaml
   - infra/tinode.yaml
   - infra/pulsar.yaml
+  # 通话（LiveKit）：可选组件，清单里 replicas: 0 默认不部署
+  - infra/livekit.yaml
   - infra/minio.yaml
   - infra/clickhouse.yaml
   - infra/vector.yaml
@@ -60,6 +62,10 @@ configMapGenerator:
     files:
       - ../../tinode/tinode.conf.tmpl
       - ../../tinode/entrypoint.sh
+  # LiveKit 配置 —— 与 compose 挂的是同一文件
+  - name: livekit-config
+    files:
+      - ../../livekit/livekit.yaml
   # ClickHouse 建库建表 DDL（含各表 TTL）—— 与 compose 挂的是同一文件
   - name: clickhouse-initdb
     files:

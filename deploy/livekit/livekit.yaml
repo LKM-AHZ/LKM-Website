@@ -1,0 +1,27 @@
+# LiveKit SFU 配置（compose 与 k8s 共用这一份）。
+#
+# 密钥**不在本文件**：由环境变量 `LIVEKIT_KEYS="<key>: <secret>"` 注入（compose）或
+# Secret（k8s，gen-secret.sh 从 LKM_LIVEKIT_API_KEY / LKM_LIVEKIT_API_SECRET 生成）。
+#
+# 端口：
+#   - 7880/tcp：HTTP/WebSocket 信令（客户端与后端 RoomService 都用它）
+#   - 7881/tcp：WebRTC over TCP（UDP 被墙/丢包时的回退）
+#   - 7882/udp：WebRTC 单端口 UDP（LiveKit 的 single-port 模式，避免开大段端口）
+port: 7880
+
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  # 云主机/公网部署且能访问 STUN 时改 true，让 LiveKit 自动发现公网 IP；
+  # 内网或 NAT 手工映射时保持 false 并确保 UDP 7882 可达。
+  use_external_ip: false
+
+logging:
+  level: info
+  json: false
+
+room:
+  # 空房 5 分钟后自动回收，避免残留 call 房间。
+  empty_timeout: 300
+  # 单人加入后等待他人的时间，避免误触产生空通话。
+  departure_timeout: 20

@@ -33,6 +33,10 @@ data:
   LKM_S3_PREFIX: files
   # 预签名 URL 对浏览器暴露的地址，须与 APISIX 侧 MinIO 路由改写的 Host 一致
   LKM_S3_PUBLIC_ENDPOINT_URL: http://localhost
+  # 通话（LiveKit）：容器内信令地址；下发给客户端的 PUBLIC_URL 在生产 overlay 覆盖为
+  # wss://<域名>（客户端直连，不经 APISIX）。
+  LKM_LIVEKIT_URL: http://livekit:7880
+  LKM_LIVEKIT_PUBLIC_URL: ws://localhost:7880
   # 应用自身身份（不由网关键名变量派生，换域名时需单独改）
   LKM_RP_ID: "localhost"
   LKM_ORIGIN: http://localhost
