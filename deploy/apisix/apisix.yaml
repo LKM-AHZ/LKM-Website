@@ -187,6 +187,31 @@ routes:
       service_name: "auth__UPSTREAM_SUFFIX__:8001"
       pass_host: pass
 
+  # ── Stargate 认证面 → auth 独立进程 ──
+  # 桌面 SDK 固定调用 `/stargate/auth/*`（sudo、challenge、passkey，以及 Web 共享会话的
+  # session/cookie、login/session、logout）。把这条前缀单独转发给 auth；其余
+  # `/api/v1/stargate/*`（账号、关系等兼容面）仍由 backend 承接。优先级须高于 api-prefix。
+  - id: stargate-auth-prefix
+    uri: /api/v1/stargate/auth/*
+    hosts: [__COMMUNITY_HOSTS__]
+    priority: 119
+    plugins:
+      client-control:
+        # 与后端 LKM_MAX_UPLOAD_BYTES 同源（render.sh 从同一 env 展开），禁两处手改
+        max_body_size: __MAX_BODY_SIZE__
+      cors:
+        allow_origins: "__COMMUNITY_ORIGINS__"
+        allow_methods: "GET,POST,PUT,PATCH,DELETE,OPTIONS,HEAD"
+        allow_headers: "Authorization,Content-Type,Accept,Origin,X-Request-ID,X-Requested-With,Cache-Control,Pragma"
+        expose_headers: "X-Request-ID"
+        max_age: 3600
+        allow_credential: true
+    upstream:
+      type: roundrobin
+      discovery_type: dns
+      service_name: "auth__UPSTREAM_SUFFIX__:8001"
+      pass_host: pass
+
   # ── Tinode 聊天服务 → tinode:6060（HTTP API + WebSocket）──
   # 客户端协议见 Tinode 文档：HTTP 在 /v0/*，实时通道 /v0/channels（WS upgrade）。
   # 认证由 Tinode 回调 auth 的 REST 桥完成；网关只做转发，不解析 Tinode token。
