@@ -146,7 +146,59 @@ function Install-Back {
     }
 }
 
+function Prepare-OhosDart {
+    # OH-Flutter 3.50 Linux x64 Dart SDK 要求 sqrtf@GLIBC_2.43；旧宿主需放宽。
+    if ($env:OS -eq "Windows_NT") { return }
+    $uname = & uname -s 2>$null
+    if ($uname -ne "Linux") { return }
+    # OH-Flutter 3.50 在找不到 HarmonyOS SDK 时会让 flutter pub get 退出非零，
+    # 即使依赖已解析成功；这里按 env-ohos.sh 的默认位置补齐关键变量。
+    if ([string]::IsNullOrWhiteSpace($env:DEVECO_SDK_HOME)) {
+        $ohosHome = if ($env:LKM_HARMONYOS_HOME) { $env:LKM_HARMONYOS_HOME } else { Join-Path $HOME "harmonyos/command-line-tools" }
+        $sdk = Join-Path $ohosHome "sdk"
+        if (Test-Path (Join-Path $sdk "default/sdk-pkg.json")) {
+            $env:LKM_HARMONYOS_HOME = $ohosHome
+            $env:DEVECO_SDK_HOME = $sdk
+            $env:DEVECO_NODE_HOME = Join-Path $ohosHome "tool/node"
+            $env:OHOS_NDK_HOME = Join-Path $sdk "default/openharmony/native"
+            foreach ($dir in @(
+                (Join-Path $env:DEVECO_NODE_HOME "bin"),
+                (Join-Path $sdk "default/openharmony/toolchains"),
+                (Join-Path $ohosHome "bin"),
+                (Join-Path $HOME ".cargo/bin")
+            )) {
+                if ((Test-Path $dir) -and ($env:PATH -notlike "*$dir*")) {
+                    $env:PATH = "$dir$([IO.Path]::PathSeparator)$env:PATH"
+                }
+            }
+        }
+    }
+    $python = Get-PythonCommand
+    if ($null -eq $python) {
+        Write-Hint "未找到 python，无法应用 Dart SDK glibc 兼容补丁（Linux 桌面构建可能失败）。"
+        return
+    }
+    $flutterBin = (& readlink -f (Get-Command flutter).Source).Trim()
+    $flutterRoot = Split-Path (Split-Path $flutterBin -Parent) -Parent
+    $dart = Join-Path $flutterRoot "bin/cache/dart-sdk/bin/dart"
+    if (-not (Test-Path $dart)) {
+        Write-Log "首次启动 Flutter，下载定制 Dart SDK ..."
+        & flutter --version *> $null
+    }
+    & $python (Join-Path $DeskDir "buildtools/patch-ohos-dart-glibc.py") $flutterRoot
+    if ($LASTEXITCODE -ne 0) {
+        [Console]::Error.WriteLine("[lkm:error] Dart SDK glibc 兼容补丁失败。")
+        exit 1
+    }
+    & $python (Join-Path $DeskDir "buildtools/patch-ohos-dart-sdk-hash.py") $flutterRoot
+    if ($LASTEXITCODE -ne 0) {
+        [Console]::Error.WriteLine("[lkm:error] Dart SDK hash 兼容补丁失败。")
+        exit 1
+    }
+}
+
 function Install-Desk {
+    Prepare-OhosDart
     Write-Log "安装桌面端依赖 (flutter pub get) ..."
     [Console]::WriteLine("")
     Push-Location $DeskDir

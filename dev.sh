@@ -129,12 +129,38 @@ desktop_device() {
   esac
 }
 
+# OH-Flutter 3.50 的 Linux x64 定制 Dart SDK 要求 sqrtf@GLIBC_2.43；旧宿主
+# （如 Ubuntu 24.04 / glibc 2.39）需要在首次下载后放宽该版本需求，否则工具链
+# 无法启动。首次 flutter 调用会先下载 SDK（随后工具构建失败），所以用 || true。
+prepare_ohos_dart() {
+  [ "$(uname -s)" = "Linux" ] || return 0
+  if ! command -v python3 >/dev/null 2>&1; then
+    hint "未找到 python3，无法应用 Dart SDK glibc 兼容补丁（Linux 桌面构建可能失败）。"
+    return 0
+  fi
+  local root
+  root="$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")"
+  if [ ! -x "$root/bin/cache/dart-sdk/bin/dart" ]; then
+    log "首次启动 Flutter，下载定制 Dart SDK..."
+    flutter --version >/dev/null 2>&1 || true
+  fi
+  if ! python3 "$DESKTOP_DIR/buildtools/patch-ohos-dart-glibc.py" "$root"; then
+    error "Dart SDK glibc 兼容补丁失败。"
+    return 1
+  fi
+  if ! python3 "$DESKTOP_DIR/buildtools/patch-ohos-dart-sdk-hash.py" "$root"; then
+    error "Dart SDK hash 兼容补丁失败。"
+    return 1
+  fi
+}
+
 install_desktop_deps() {
   if [ ! -f "$DESKTOP_DIR/pubspec.yaml" ]; then
     error "未找到 $DESKTOP_DIR/pubspec.yaml（子模块未初始化？）。"
     hint "请先运行：git submodule update --init --recursive"
     return 1
   fi
+  prepare_ohos_dart
   log "安装桌面端依赖 (flutter pub get)..."
   if ! (cd "$DESKTOP_DIR" && flutter pub get); then
     error "桌面端依赖安装失败 (flutter pub get)。"
@@ -218,6 +244,14 @@ for arg in "$@"; do
     *) error "未知参数: $arg（用法: ./dev.sh [all|back|desktop] [--no-run]）"; exit 2 ;;
   esac
 done
+
+# OH-Flutter 3.50 在找不到 HarmonyOS SDK 时会让 flutter pub get 退出非零，
+# 即使依赖已经解析成功；桌面模式统一加载项目环境脚本（Windows 走 dev.ps1）。
+if [ "$MODE" != "back" ] && [ "$(uname -s)" = "Linux" ] \
+  && [ -f "$DESKTOP_DIR/buildtools/env-ohos.sh" ]; then
+  # shellcheck disable=SC1091
+  source "$DESKTOP_DIR/buildtools/env-ohos.sh"
+fi
 
 if [ "$MODE" != "desktop" ]; then
   require_cmd uv
