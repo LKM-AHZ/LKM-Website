@@ -149,6 +149,14 @@ install_desktop_deps() {
     hint "请检查网络与 LKM-desktop/webf 下的 lockfile，修复后重试。"
     return 1
   fi
+  # OHOS 定制 fork 的 webf 包不含 Linux 预编译库，从官方同版本包补齐。
+  if [ "$(uname -s)" = "Linux" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+      python3 "$ROOT_DIR/scripts/prepare_webf_linux.py" || return 1
+    else
+      hint "未找到 python3，无法补齐 webf Linux 预编译库（Linux 桌面构建可能失败）。"
+    fi
+  fi
 }
 
 # assets/webf/ 是生成物、不进 git，启动前必须重建，否则客户端缺少小程序资源。

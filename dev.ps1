@@ -113,6 +113,15 @@ function Require-Command {
     exit 1
 }
 
+function Get-PythonCommand {
+    # Windows 通常提供 python, Linux/macOS 常只有 python3。
+    foreach ($name in @("python", "python3")) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($null -ne $cmd) { return $cmd.Source }
+    }
+    return $null
+}
+
 function Get-Port {
     param([string]$Name, [int]$Default)
     $value = [Environment]::GetEnvironmentVariable($Name)
@@ -156,6 +165,19 @@ function Install-Desk {
         [Console]::Error.WriteLine("[lkm:error] webf 依赖安装失败 (pnpm install)。")
         Write-Hint "请检查网络与 LKM-desktop/webf 下的 lockfile，修复后重试。"
         exit 1
+    }
+    # OHOS 定制 fork 的 webf 包不含 Linux 预编译库，从官方同版本包补齐。
+    if (-not ($env:OS -eq "Windows_NT")) {
+        $uname = & uname -s 2>$null
+        if ($uname -eq "Linux") {
+            if ($null -eq (Get-Command "python3" -ErrorAction SilentlyContinue)) {
+                Write-Hint "未找到 python3，无法补齐 webf Linux 预编译库（Linux 桌面构建可能失败）。"
+                exit 1
+            }
+            Push-Location $RootDir
+            try { & python3 (Join-Path $ScriptsDir "prepare_webf_linux.py") } finally { Pop-Location }
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+        }
     }
 }
 
@@ -223,6 +245,12 @@ Write-Log ("模式       : " + $Mode)
 # 先查命令和子模块, 再校验端口, 最后才装依赖: 配置写错时不必等 uv 跑完。
 if ($Mode -ne "desktop") {
     Require-Command "uv"
+    $Python = Get-PythonCommand
+    if ($null -eq $Python) {
+        [Console]::Error.WriteLine("[lkm:error] 未找到 Python（python 或 python3）。")
+        Write-Hint "请安装 Python 3.12+，并确保 python/python3 在 PATH 中。"
+        exit 1
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $BackDir "pyproject.toml"))) {
         [Console]::Error.WriteLine("[lkm:error] 后端子模块未初始化: $BackDir")
         Write-Hint "请先运行：git submodule update --init --recursive"
@@ -355,7 +383,7 @@ try {
             -ArgumentList @("run", "uvicorn", "main:app", "--reload", "--port", "$BackPort") `
             -WorkingDirectory $BackDir -PassThru -NoNewWindow
         Write-Log "启动本地网关: /api/v1/auth -> :8001，其余 -> :$BackPort（:$GatewayPort）"
-        $Procs += Start-Process -FilePath "python" `
+        $Procs += Start-Process -FilePath $Python `
             -ArgumentList @((Join-Path $ScriptsDir "dev_gateway.py"), "--listen", "$GatewayPort", "--backend-port", "$BackPort", "--auth-port", "8001") `
             -WorkingDirectory $RootDir -PassThru -NoNewWindow
     }
