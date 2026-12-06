@@ -14,8 +14,8 @@ fail() {
   exit 1
 }
 
-command -v pg_config >/dev/null 2>&1 || fail '未找到 PostgreSQL 开发工具 pg_config。'
-command -v openssl >/dev/null 2>&1 || fail '未找到 openssl。'
+command -v pg_config >/dev/null 2>&1 || fail '未找到 PostgreSQL 开发工具 pg_config。请安装 PostgreSQL（如 sudo apt install postgresql）。'
+command -v openssl >/dev/null 2>&1 || fail '未找到 openssl。请安装（如 sudo apt install openssl）。'
 PG_BIN="$(pg_config --bindir)"
 for tool in initdb pg_ctl psql createdb; do
   [ -x "$PG_BIN/$tool" ] || fail "未找到 $PG_BIN/$tool。"
@@ -71,8 +71,10 @@ fi
 
 [ -f "$PASSWORD_FILE" ] || fail "找不到数据库密码文件: $PASSWORD_FILE。"
 if ! "$PG_BIN/pg_ctl" -D "$DATA_DIR" status >/dev/null 2>&1; then
-  "$PG_BIN/pg_ctl" -D "$DATA_DIR" -l "$LOCAL_DIR/postgres.log" \
-    -o "-h 127.0.0.1 -p $PORT -k $LOCAL_DIR" -w start
+  if ! "$PG_BIN/pg_ctl" -D "$DATA_DIR" -l "$LOCAL_DIR/postgres.log" \
+    -o "-h 127.0.0.1 -p $PORT -k $LOCAL_DIR" -w start; then
+    fail "本地 PostgreSQL 启动失败，请查看日志：$LOCAL_DIR/postgres.log"
+  fi
 fi
 
 export PGPASSWORD

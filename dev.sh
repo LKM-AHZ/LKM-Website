@@ -39,13 +39,37 @@ error() {
   echo -e "\033[1;31m[lkm:error]\033[0m $*" >&2
 }
 
-# 检查命令是否存在
+hint() {
+  echo -e "\033[1;33m[lkm:hint]\033[0m $*" >&2
+}
+
+# 检查命令是否存在；缺失时给出该环境下的安装/加载方式。
 require_cmd() {
   local cmd="$1"
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    error "未找到命令 '$cmd'，请先安装。"
-    exit 1
-  fi
+  command -v "$cmd" >/dev/null 2>&1 && return 0
+  error "未找到命令 '$cmd'。"
+  case "$cmd" in
+    node)
+      hint "Node.js 由 nvm 管理时，在 ~/.zshrc 或 ~/.bashrc 中加载：source \"\$HOME/.nvm/nvm.sh\""
+      hint "或安装 Node.js 18+ 后确保其 bin 目录在 PATH 中。"
+      ;;
+    pnpm)
+      hint "安装 pnpm：npm install -g pnpm（或 corepack enable）。"
+      ;;
+    flutter)
+      hint "需要 Flutter OHOS 定制版，并确保 flutter 在 PATH 中。"
+      ;;
+    uv)
+      hint "安装 uv：curl -LsSf https://astral.sh/uv/install.sh | sh"
+      ;;
+    python3)
+      hint "请安装 Python 3.12+（需提供 python3 命令）。"
+      ;;
+    *)
+      hint "请安装 '$cmd' 后重试。"
+      ;;
+  esac
+  exit 1
 }
 
 validate_port() {
@@ -59,10 +83,15 @@ validate_port() {
 install_deps() {
   if [ ! -f "$BACKEND_DIR/pyproject.toml" ]; then
     error "未找到 $BACKEND_DIR/pyproject.toml（子模块未初始化？）。"
+    hint "请先运行：git submodule update --init --recursive"
     return 1
   fi
   log "安装后端依赖 (uv sync)..."
-  (cd "$BACKEND_DIR" && uv sync)
+  if ! (cd "$BACKEND_DIR" && uv sync); then
+    error "后端依赖安装失败 (uv sync)。"
+    hint "请检查网络与 LKM-service/pyproject.toml，修复后重试。"
+    return 1
+  fi
 }
 
 run_backend() {
@@ -103,12 +132,23 @@ desktop_device() {
 install_desktop_deps() {
   if [ ! -f "$DESKTOP_DIR/pubspec.yaml" ]; then
     error "未找到 $DESKTOP_DIR/pubspec.yaml（子模块未初始化？）。"
+    hint "请先运行：git submodule update --init --recursive"
     return 1
   fi
   log "安装桌面端依赖 (flutter pub get)..."
-  (cd "$DESKTOP_DIR" && flutter pub get)
+  if ! (cd "$DESKTOP_DIR" && flutter pub get); then
+    error "桌面端依赖安装失败 (flutter pub get)。"
+    hint "若上方出现 'No Hmos SDK found'，说明 Flutter OHOS 定制版找不到鸿蒙 SDK。"
+    hint "加载项目工具链后重试：source \"$DESKTOP_DIR/buildtools/env-ohos.sh\""
+    hint "或导出 DEVECO_SDK_HOME 指向 HarmonyOS SDK 根目录（含 default/sdk-pkg.json）。"
+    return 1
+  fi
   log "安装 webf 依赖 (pnpm install)..."
-  (cd "$DESKTOP_DIR" && pnpm --dir webf install --frozen-lockfile --ignore-scripts)
+  if ! (cd "$DESKTOP_DIR" && pnpm --dir webf install --frozen-lockfile --ignore-scripts); then
+    error "webf 依赖安装失败 (pnpm install)。"
+    hint "请检查网络与 LKM-desktop/webf 下的 lockfile，修复后重试。"
+    return 1
+  fi
 }
 
 # assets/webf/ 是生成物、不进 git，启动前必须重建，否则客户端缺少小程序资源。

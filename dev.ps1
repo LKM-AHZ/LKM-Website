@@ -41,6 +41,12 @@ function Write-Log {
     [Console]::WriteLine("[lkm] " + $Msg)
 }
 
+function Write-Hint {
+    # 错误下方的修复建议; 写 stderr, 不干扰依赖命令的 stdout / 管道捕获。
+    param([string]$Msg)
+    [Console]::Error.WriteLine("[lkm:hint] " + $Msg)
+}
+
 function Show-Usage {
     [Console]::WriteLine("用法: dev.ps1 [模式] [--no-run]")
     [Console]::WriteLine("")
@@ -88,10 +94,23 @@ function Get-DesktopDevice {
 
 function Require-Command {
     param([string]$Name)
-    if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
-        [Console]::Error.WriteLine("[lkm:error] 未找到命令 '$Name'，请先安装。")
-        exit 1
+    if (Get-Command $Name -ErrorAction SilentlyContinue) { return }
+    [Console]::Error.WriteLine("[lkm:error] 未找到命令 '$Name'。")
+    switch ($Name.ToLowerInvariant()) {
+        "node" {
+            Write-Hint "安装 Node.js 18+，并确保其安装目录在 PATH 中。"
+            Write-Hint 'nvm 用户：Windows 先 nvm use；Linux/macOS 在 shell 中 source "$HOME/.nvm/nvm.sh"。'
+        }
+        "pnpm" { Write-Hint "安装 pnpm：npm install -g pnpm（或 corepack enable）。" }
+        "flutter" { Write-Hint "需要 Flutter OHOS 定制版，并确保 flutter 在 PATH 中。" }
+        "uv" {
+            Write-Hint "Windows：winget install astral-sh.uv（或 irm https://astral.sh/uv/install.ps1 | iex）。"
+            Write-Hint "Linux/macOS：curl -LsSf https://astral.sh/uv/install.sh | sh。"
+        }
+        "python" { Write-Hint "请安装 Python 3.12+，并确保 python 命令在 PATH 中。" }
+        default { Write-Hint "请安装 '$Name' 后重试。" }
     }
+    exit 1
 }
 
 function Get-Port {
@@ -111,6 +130,11 @@ function Install-Back {
     [Console]::WriteLine("")
     Push-Location $BackDir
     try { & uv sync } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) {
+        [Console]::Error.WriteLine("[lkm:error] 后端依赖安装失败 (uv sync)。")
+        Write-Hint "请检查网络与 LKM-service/pyproject.toml，修复后重试。"
+        exit 1
+    }
 }
 
 function Install-Desk {
@@ -118,9 +142,21 @@ function Install-Desk {
     [Console]::WriteLine("")
     Push-Location $DeskDir
     try { & flutter pub get } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) {
+        [Console]::Error.WriteLine("[lkm:error] 桌面端依赖安装失败 (flutter pub get)。")
+        Write-Hint "若上方出现 'No Hmos SDK found'，说明 Flutter OHOS 定制版找不到鸿蒙 SDK。"
+        Write-Hint "加载项目工具链后重试：在 LKM-desktop 下执行 buildtools 中对应的环境脚本。"
+        Write-Hint "或设置 DEVECO_SDK_HOME 指向 HarmonyOS SDK 根目录（含 default/sdk-pkg.json）。"
+        exit 1
+    }
     Write-Log "安装 webf 依赖 (pnpm install) ..."
     Push-Location $DeskDir
     try { & pnpm --dir webf install --frozen-lockfile --ignore-scripts } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) {
+        [Console]::Error.WriteLine("[lkm:error] webf 依赖安装失败 (pnpm install)。")
+        Write-Hint "请检查网络与 LKM-desktop/webf 下的 lockfile，修复后重试。"
+        exit 1
+    }
 }
 
 # assets/webf/ 是生成物、不进 git, 启动前必须重建, 否则客户端缺少小程序资源。
@@ -189,6 +225,7 @@ if ($Mode -ne "desktop") {
     Require-Command "uv"
     if (-not (Test-Path -LiteralPath (Join-Path $BackDir "pyproject.toml"))) {
         [Console]::Error.WriteLine("[lkm:error] 后端子模块未初始化: $BackDir")
+        Write-Hint "请先运行：git submodule update --init --recursive"
         exit 1
     }
 }
@@ -198,6 +235,7 @@ if ($Mode -ne "back") {
     Require-Command "pnpm"
     if (-not (Test-Path -LiteralPath (Join-Path $DeskDir "pubspec.yaml"))) {
         [Console]::Error.WriteLine("[lkm:error] 桌面端子模块未初始化: $DeskDir")
+        Write-Hint "请先运行：git submodule update --init --recursive"
         exit 1
     }
 }
@@ -210,14 +248,9 @@ if (-not $NoRun -and $Mode -ne "desktop") {
 }
 
 # ---------- 依赖 ----------
-if ($Mode -ne "desktop") {
-    Install-Back
-    if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("[lkm:error] 后端依赖安装失败。"); exit 1 }
-}
-if ($Mode -ne "back") {
-    Install-Desk
-    if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("[lkm:error] 桌面端依赖安装失败。"); exit 1 }
-}
+# 失败提示与退出均由 Install-Back / Install-Desk 内部处理。
+if ($Mode -ne "desktop") { Install-Back }
+if ($Mode -ne "back") { Install-Desk }
 [Console]::WriteLine()
 Write-Log "依赖就绪。"
 if ($NoRun) { exit 0 }
@@ -285,6 +318,7 @@ if ($Mode -ne "back") {
     Build-Webf
     if ($LASTEXITCODE -ne 0) {
         [Console]::Error.WriteLine("[lkm:error] webf 资源构建失败。")
+        Write-Hint "请检查 LKM-desktop/webf 的构建日志（pnpm --dir webf build）。"
         exit 1
     }
 }
