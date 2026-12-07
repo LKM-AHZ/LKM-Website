@@ -47,6 +47,16 @@ function Write-Hint {
     [Console]::Error.WriteLine("[lkm:hint] " + $Msg)
 }
 
+function Get-EnvFileValue {
+    # 读取根 .env 的键值; 不 source, 环境变量优先由调用方处理。
+    param([string]$Key)
+    $file = Join-Path $RootDir ".env"
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    $match = Select-String -Path $file -Pattern ("^" + [regex]::Escape($Key) + "=(.*)$") | Select-Object -Last 1
+    if ($null -eq $match) { return $null }
+    return $match.Matches[0].Groups[1].Value.Trim().Trim('"').Trim("'")
+}
+
 function Show-Usage {
     [Console]::WriteLine("用法: dev.ps1 [模式] [--no-run]")
     [Console]::WriteLine("")
@@ -444,6 +454,17 @@ try {
         Write-Log ("启动桌面端: flutter run -d " + $device)
         [Console]::WriteLine()
         $flutterArgs = @("run", "-d", $device)
+        # 分发更新配置来自根 .env（或同名环境变量）；未配置则客户端默认关闭更新检查。
+        $distApiBaseUrl = $env:DISTRIBUTION_API_BASE_URL
+        if ([string]::IsNullOrEmpty($distApiBaseUrl)) { $distApiBaseUrl = Get-EnvFileValue "DISTRIBUTION_API_BASE_URL" }
+        $distProductId = $env:DISTRIBUTION_PRODUCT_ID
+        if ([string]::IsNullOrEmpty($distProductId)) { $distProductId = Get-EnvFileValue "DISTRIBUTION_PRODUCT_ID" }
+        if (-not [string]::IsNullOrEmpty($distApiBaseUrl)) {
+            $flutterArgs += "--dart-define=DISTRIBUTION_API_BASE_URL=$distApiBaseUrl"
+        }
+        if (-not [string]::IsNullOrEmpty($distProductId)) {
+            $flutterArgs += "--dart-define=DISTRIBUTION_PRODUCT_ID=$distProductId"
+        }
         # 后端同起时客户端指向本地网关, 否则 /api/v1/auth/* 会 404。
         if ($Mode -ne "desktop") {
             $flutterArgs += "--dart-define=LKM_SERVER_URL=http://127.0.0.1:$GatewayPort"

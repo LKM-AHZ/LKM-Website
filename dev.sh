@@ -31,6 +31,16 @@ export LKM_AUTH_HTTP_TOKEN="${LKM_AUTH_HTTP_TOKEN:-dev-internal-auth-token-chang
 # 桌面端 Web 调试（flutter run -d web-server）的跨域来源；空列表会拒掉浏览器请求。
 export LKM_CORS_ORIGINS="${LKM_CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost:8081,http://127.0.0.1:8081}"
 
+# 读取根 .env 的键值（不 source，避免执行文件内容）；shell 环境变量优先。
+env_file_value() {
+  local key="$1" value
+  [ -f "$ROOT_DIR/.env" ] || return 0
+  value="$(sed -n "s/^${key}=//p" "$ROOT_DIR/.env" | tail -n 1 | tr -d '\r')"
+  value="${value%\"}"; value="${value#\"}"
+  value="${value%\'}"; value="${value#\'}"
+  printf '%s' "$value"
+}
+
 log() {
   echo -e "\033[1;36m[lkm]\033[0m $*"
 }
@@ -202,11 +212,23 @@ run_desktop() {
   # stdin 接 /dev/null：后台进程组读终端会被 SIGTTIN 挂起且无法交互；
   # 需要热重载等交互键时请单独在 LKM-desktop 下运行 flutter run。
   # 后端同起时客户端指向本地网关，否则 /api/v1/auth/* 会 404。
+  # 分发更新配置来自根 .env（或同名环境变量）；未配置则客户端默认关闭更新检查。
+  local dist_defines=()
+  local dist_api_base_url="${DISTRIBUTION_API_BASE_URL:-$(env_file_value DISTRIBUTION_API_BASE_URL)}"
+  local dist_product_id="${DISTRIBUTION_PRODUCT_ID:-$(env_file_value DISTRIBUTION_PRODUCT_ID)}"
+  if [ -n "$dist_api_base_url" ]; then
+    dist_defines+=("--dart-define=DISTRIBUTION_API_BASE_URL=$dist_api_base_url")
+  fi
+  if [ -n "$dist_product_id" ]; then
+    dist_defines+=("--dart-define=DISTRIBUTION_PRODUCT_ID=$dist_product_id")
+  fi
   if [ "$MODE" != "desktop" ]; then
     (cd "$DESKTOP_DIR" && flutter run -d "$device" \
-      --dart-define=LKM_SERVER_URL="http://127.0.0.1:$GATEWAY_PORT" </dev/null)
+      --dart-define=LKM_SERVER_URL="http://127.0.0.1:$GATEWAY_PORT" \
+      "${dist_defines[@]}" </dev/null)
   else
-    (cd "$DESKTOP_DIR" && flutter run -d "$device" </dev/null)
+    (cd "$DESKTOP_DIR" && flutter run -d "$device" \
+      "${dist_defines[@]}" </dev/null)
   fi
 }
 

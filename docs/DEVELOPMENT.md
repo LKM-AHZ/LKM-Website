@@ -44,10 +44,21 @@ LKM-Website/                  # 根仓库(编排入口,含 docker-compose.yml / 
 
 项目未确定正式域名。运行默认值仅使用回环地址；文档和生产 overlay 中的 `.example` 地址是待替换示例。
 
-- 桌面端 LKM 服务默认 `http://127.0.0.1:8000`，可在设置中修改，或构建时传 `--dart-define=LKM_SERVER_URL=<服务地址>`；保留的 Solar 后端使用独立的 `NETWORK_SERVER_URL` 构建参数或其设置项。两套地址分别保存。分享链接、账户二维码及网页跳转跟随当前 LKM 服务的 origin，严格匹配协议、主机和端口，不推断别名。
+- 桌面端 LKM 服务默认 `http://127.0.0.1:8000`，可在设置中修改，或构建时传 `--dart-define=LKM_SERVER_URL=<服务地址>`；保留的 Solar 后端使用独立的 `NETWORK_SERVER_URL` 构建参数或其设置项。两套地址分别保存。
+- 分享链接、账户二维码及网页跳转的站点地址是 `--dart-define=SHARE_BASE_URL=<前端站点>`（默认 `https://solian.app`）。自建部署必须指向自己的前端，避免把用户导回上游。同组可配置项：`SOLIAN_FS_URL`、`STATUS_PAGE_URL`、`GEO_IP_URL`、`PRIVACY_POLICY_URL`、`TERMS_OF_SERVICE_URL`、`CONTACT_EMAIL`、`APP_USER_AGENT`、`SOLIAN_PRODUCT_TENANT_ID`、`SOLIAN_OAUTH_CLIENT_ID`、`SOLIAN_OAUTH_SCOPE`、`SOLIAN_AUTHORIZATION_ENDPOINT`、`APPLE_OAUTH_CLIENT_ID`、`APPLE_REDIRECT_URI` 以及 `FIREBASE_*`（项目 ID、sender ID、各平台 key/appId）。
 - Android HTTPS 应用链接的主机是打包参数 `LKM_APP_LINK_HOST`（Gradle property 或环境变量，默认 `localhost`）；部署时应与 `LKM_SERVER_URL` 的主机保持一致。更改应用链接主机需要重新打包；自定义 `lkm://` 协议仍可使用。
 - Compose 网关域名由 `LKM_COMMUNITY_DOMAINS` 注入，默认 `localhost`；公网部署同时设置 `LKM_ALLOWED_HOSTS`、`LKM_RP_ID`、`LKM_ORIGIN`、OAuth 回调和对象存储公网地址，详见 [DEPLOYMENT.md](./DEPLOYMENT.md)。Bot 面板沿用配置的同源 `/bot/` 路径。
 - Kubernetes base/kind 使用本地配置。生产部署需同时替换 `overlays/prod/gateway-domains.yaml`、`site-identity.yaml` 和 `gateway-tls.yaml` 中的示例，保证域名、证书 Secret 键及挂载路径一致；证书脚本通过 `DOMAINS` 或 `APISIX_COMMUNITY_DOMAINS` 接收域名。
+
+## LKM-bot 部署参数
+
+Bot 的部署参数走环境变量（默认值即当前行为），不写进根仓 `.env.example`：
+
+- `LKM_UPDATE_REPOSITORY`：更新源与测速/代理检测使用的 GitHub `owner/repo`（fork/镜像时覆盖）。
+- `LKM_BAY_IMAGE`、`LKM_BAY_PORT`、`LKM_BAY_HOST`、`LKM_DOCKER_SOCKET`、`LKM_BAY_DATA_DIR`、`LKM_BAY_HEALTH_TIMEOUT_S`：自动拉起 Bay 沙箱时的容器参数。
+- `LKM_BOT_REQUIRED_ACCOUNT_LEVEL`：社区账号登录面板所需的最低账号等级。
+- `LKM_SERVICE_UPLOAD_TIMEOUT_S`、`LKM_SERVICE_CONNECT_TIMEOUT_S`、`LKM_BACKEND_BREAKER_THRESHOLD`、`LKM_BACKEND_BREAKER_COOLDOWN_S`、`LKM_BACKEND_RETRY_DELAY_S`：bot → backend 客户端的超时与熔断。
+- `LKM_DASHBOARD_DEV_PROXY`：面板 `pnpm dev` 的 `/api` 代理目标（仅开发）。
 
 ## 二、环境要求
 

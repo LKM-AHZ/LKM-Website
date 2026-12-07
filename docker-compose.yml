@@ -168,7 +168,7 @@ services:
       LKM_SERVICE_PUBLIC_ORIGIN: ${LKM_ORIGIN:-}
       # ── 面板身份统一：登录代验社区账号 ──
       # AUTH 进程地址（容器内网名固定）+ 与 backend 同一把内部令牌
-      LKM_AUTH_BASE_URL: http://auth:8001
+      LKM_AUTH_BASE_URL: http://auth:${LKM_AUTH_PORT:-8001}
       LKM_AUTH_INTERNAL_TOKEN: ${LKM_AUTH_HTTP_TOKEN:-}
     # 上游 compose 原有的加固项（根 compose 其余服务都没有，属有益偏离，已登记）
     security_opt:
@@ -371,7 +371,7 @@ services:
     depends_on:
       - prometheus
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${LKM_GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${LKM_GRAFANA_ADMIN_PASSWORD:-change-me-grafana}
       GF_USERS_ALLOW_SIGN_UP: 'false'
     volumes:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -495,7 +495,7 @@ services:
       TINODE_UID_KEY: ${LKM_TINODE_UID_KEY:?需设置 LKM_TINODE_UID_KEY}
       # use_separate_endpoints=true → Tinode 逐个 POST $TINODE_AUTH_URL/<op>。
       # query 里的共享令牌由 auth 侧 fail-closed 校验（网关另拦 /api/v1/auth/internal/）。
-      TINODE_AUTH_URL: http://auth:8001/api/v1/auth/internal/tinode/?token=${LKM_TINODE_AUTH_TOKEN:?需设置 LKM_TINODE_AUTH_TOKEN}
+      TINODE_AUTH_URL: http://auth:${LKM_AUTH_PORT:-8001}/api/v1/auth/internal/tinode/?token=${LKM_TINODE_AUTH_TOKEN:?需设置 LKM_TINODE_AUTH_TOKEN}
     volumes:
       - ./deploy/tinode/tinode.conf.tmpl:/etc/tinode/tinode.conf.tmpl:ro
       - ./deploy/tinode/entrypoint.sh:/etc/tinode/entrypoint.sh:ro
@@ -786,7 +786,7 @@ services:
       # AUTH 内部读写缝：S5 拆库后 users/profiles 只在 auth 独立库，业务库无 users 表。
       # 未配齐（URL/token）→ seam 关闭，snapshot 回落业务库直查 users 会 UndefinedTable，
       # 身份展示读 + 考试解锁/项目升权写全线报错。故生产必须成对配置。
-      LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:8001}
+      LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:${LKM_AUTH_PORT:-8001}}
       LKM_AUTH_HTTP_TOKEN: ${LKM_AUTH_HTTP_TOKEN:?生产需设置 LKM_AUTH_HTTP_TOKEN}
       # admin 读取面（/admin/users、/admin/stats）在 backend 内开 auth 库**只读**会话
       # （core.ports.audit.new_auth_session + auth.snapshot）；HTTP 缝只提供按 id 的批量读，
@@ -798,6 +798,9 @@ services:
       LKM_AUTH_DB_PASSWORD: ${POSTGRES_PASSWORD:?生产需设置 POSTGRES_PASSWORD}
       # 多 worker：按压测基线调，默认单 worker；多核下水平跑满 CPU
       LKM_WEB_WORKERS: ${LKM_WEB_WORKERS:-1}
+      # 进程监听地址；改端口时同步调整上面的健康检查（两者读同一个 env）。
+      LKM_BACKEND_HOST: ${LKM_BACKEND_HOST:-0.0.0.0}
+      LKM_BACKEND_PORT: ${LKM_BACKEND_PORT:-8000}
       LKM_BLOG_REPO_DIR: /data/blog_repos
       # 对象存储(MinIO)：文件/头像读写走 S3 后端
       LKM_STORAGE_BACKEND: s3
@@ -901,7 +904,7 @@ services:
           'CMD',
           'python',
           '-c',
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/liveness', timeout=5)",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${LKM_BACKEND_PORT:-8000}/api/v1/liveness', timeout=5)",
         ]
       interval: 30s
       timeout: 5s
@@ -924,6 +927,9 @@ services:
         condition: service_healthy
     environment:
       LKM_ENV: production
+      # AUTH 进程监听地址；探针与 backend 的 LKM_AUTH_HTTP_URL 默认值同步跟随。
+      LKM_AUTH_HOST: ${LKM_AUTH_HOST:-0.0.0.0}
+      LKM_AUTH_PORT: ${LKM_AUTH_PORT:-8001}
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
       # RS256/JWKS：AUTH 是**签发方**，持私钥；公钥同时下发供 JWKS 端点发布。
@@ -992,7 +998,7 @@ services:
           'CMD',
           'python',
           '-c',
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/liveness', timeout=5)",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${LKM_AUTH_PORT:-8001}/liveness', timeout=5)",
         ]
       interval: 30s
       timeout: 5s
@@ -1217,7 +1223,7 @@ services:
       LKM_DB_NAME: ${POSTGRES_DB:-lkm}
       LKM_DB_USER: ${POSTGRES_USER:-lkm}
       LKM_DB_PASSWORD: ${POSTGRES_PASSWORD:?生产需设置 POSTGRES_PASSWORD}
-      LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:8001}
+      LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:${LKM_AUTH_PORT:-8001}}
       LKM_AUTH_HTTP_TOKEN: ${LKM_AUTH_HTTP_TOKEN:?生产需设置 LKM_AUTH_HTTP_TOKEN}
       LKM_STORAGE_BACKEND: s3
       LKM_S3_ENDPOINT_URL: http://minio:9000
@@ -1260,7 +1266,7 @@ services:
       LKM_DB_NAME: ${POSTGRES_DB:-lkm}
       LKM_DB_USER: ${POSTGRES_USER:-lkm}
       LKM_DB_PASSWORD: ${POSTGRES_PASSWORD:?生产需设置 POSTGRES_PASSWORD}
-      LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:8001}
+      LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:${LKM_AUTH_PORT:-8001}}
       LKM_AUTH_HTTP_TOKEN: ${LKM_AUTH_HTTP_TOKEN:?生产需设置 LKM_AUTH_HTTP_TOKEN}
       # HarmonyOS Push Kit v3：与 backend 同键同值；关闭时不读取其余字段。
       LKM_HUAWEI_PUSH_ENABLED: ${LKM_HUAWEI_PUSH_ENABLED:-false}
@@ -1302,7 +1308,7 @@ services:
       LKM_DB_NAME: ${POSTGRES_DB:-lkm}
       LKM_DB_USER: ${POSTGRES_USER:-lkm}
       LKM_DB_PASSWORD: ${POSTGRES_PASSWORD:?生产需设置 POSTGRES_PASSWORD}
-      LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:8001}
+      LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:${LKM_AUTH_PORT:-8001}}
       LKM_AUTH_HTTP_TOKEN: ${LKM_AUTH_HTTP_TOKEN:?生产需设置 LKM_AUTH_HTTP_TOKEN}
       # 检索引擎（与 backend 同款取值；pg = 只记账不写索引）
       LKM_SEARCH_ENGINE: ${LKM_SEARCH_ENGINE:-pg}
