@@ -107,7 +107,7 @@ metadata:
 data:
   # 票据的隔离边界：与 lkm:admin 后台/前台会话互不收票
   LKM_BOT_SSO_AUDIENCE: lkm:bot
-  # 签发方身份：消费侧验签时校验 iss（不符/缺失 → 回落面板登录页，fail-safe）
+  # 签发方身份：消费侧验签时校验 iss（不符/缺失 → 拒绝票据，fail-safe）
   LKM_BOT_SSO_ISSUER: lkm-auth
   # 票据类型：两侧唯一配对，消费侧显式校验
   LKM_BOT_SSO_TYPE: bot_sso

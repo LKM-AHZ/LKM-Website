@@ -241,7 +241,7 @@ docker compose ps --all
   `LKM_MAX_UPLOAD_BYTES` → 社群站各路由 `client-control.max_body_size`（与后端校验同源），
   `LKM_BOT_MAX_UPLOAD_BYTES` → **仅** bot 路由的同名项（bot 单文件上限 512MB，与社群站不可共用），
   `LKM_BOT_BASE_PATH` → bot 三条路由的 `uri` 与剥前缀正则（`proxy-rewrite.regex_uri`）的匹配串，
-  与面板自身的 dashboard base / 前端构建期 base 同一来源（改一处三面跟随，见「LKM Bot」一节）。
+  与面板运行期的 dashboard base 同一来源（改一处两面跟随，见「LKM Bot」一节）。
   模板里若残留未展开占位，render 会**拒绝覆盖**上一版配置并在日志报错，不会把坏 YAML 喂给 APISIX。
 - `acme-webroot` 是极小的 http-01 challenge 静态 responder（不承担网关路由）。
 - **CORS 与登录限流的归属**：CORS 只在网关（应用层生产不挂，非生产才挂供本地跨域调试）；
@@ -486,27 +486,27 @@ docker compose restart signoz-otel-collector   # 注册后立即重连，否则�
 
 ## 三·十一、LKM Bot 社区机器人(可选,`--profile bot`)
 
-`LKM-bot/` 是 AstrBot 的 fork，提供 IM 平台、后端 API 和独立管理面板。
-面板源码在 `LKM-bot/dashboard/`，bot 镜像构建产物到 `bot/dashboard/dist/` 并由 bot 进程服务。
-网关将 `/bot/` 静态页、API 和 WebSocket 统一剥前缀后转发到 lkmbot，构建与运行均不依赖官网仓库。
+`LKM-bot/` 是 AstrBot 的 fork，提供 IM 平台与后端 API。管理面板不再由 bot 仓库发布：源码在
+`LKM-desktop/webf/bot-panel/`，随桌面客户端打包；bot 镜像只提供 API。网关将 `/bot/` 的 API 与
+WebSocket 剥前缀后转发到 lkmbot，构建与运行均不依赖官网仓库。
 
 ```sh
-# 1) .env：配面板初始密码（留空则面板自生成随机密码并打到日志）
-#    LKM_BOT_DASHBOARD_PASSWORD=<强随机>   # ≥8 位且含大小写字母+数字，否则面板启动即
-#                                          # ValueError 反复重启；openssl rand -hex 全小写会被拒
-# 2) SSO 免登（可选但推荐）：配好 RS256 密钥（含公钥），见「二、配置环境变量」的 RS256 段
-#    sh deploy/jwt/gen-keys.sh         # 未配则面板回落自带登录页，其余功能不受影响
-# 3) 起 bot（网关 /bot 路由随主栈起时已生效，无需重启 apisix）
+# 1) 集成部署必需：配好 RS256 密钥（含公钥），见「二、配置环境变量」的 RS256 段。
+#    只要 lkmbot 配置了 LKM_BOT_SSO_PUBLIC_KEY(_FILE)，面板密码登录/首启初始化/桌面会话
+#    入口即关闭（fail-closed）；公钥不可读时面板不可登录，不会回落到第二套密码。
+sh deploy/jwt/gen-keys.sh
+# 2) 起 bot（网关 /bot 路由随主栈起时已生效，无需重启 apisix）
 docker compose --profile bot up -d --build
-# 4) 验收
+# 3) 验收
 SMOKE_BOT=1 sh deploy/apisix/smoke.sh 127.0.0.1
 ```
 
-访问方式（二选一，同一个面板）：
+访问方式：
 
-- **支持 Bot 管理的客户端**：管理员具有 `admin.bot_panel` 权限时可换取 SSO 票据。
-- 直接开 `https://community.example/bot/`：无后台会话时落到面板自带登录页（账号/密码见首启日志或
-  上面的 `.env`）。
+- **桌面客户端**：只有持有 `admin.bot_panel` 能力点的管理员能看到入口；宿主向后台换取一次性
+  票据后打开面板。非管理员直接访问小程序路由会被拦下，面板自身也不再提供密码登录。
+- 浏览器直开 `https://community.example/bot/` 不再有独立登录：镜像不带面板静态资源；
+  即使单独挂载静态产物，SSO 模式下的登录 API 也返回 403，入口只剩后台签发的票据。
 
 停用 Bot：`docker compose stop lkmbot shipyard`。带 profile 的 `down` 会停止整个 Compose 项目。
 
@@ -536,11 +536,11 @@ compose 里 bot 侧的地址是固定的容器内网名（`http://backend:8000` 
 - 行为开关在**面板配置**里，不在环境变量：`media_storage_mode`（`auto`/`local`/`backend`）。
 - 存量文件不迁移：bot 本地已有的媒体仍由旧 token 端点提供（行为未变），新产生的媒体才入库。
 
-**面板身份统一（可选）**：面板登录可改为校验社区账号，不再维护第二套密码。开关是面板配置
-`dashboard.auth_mode`：`local`（默认，仅面板密码）、`both`（面板密码或社区管理员账号）、
-`backend`（仅社区管理员账号，AUTH 不可用时**失败而非降级**）。委托校验走 AUTH 的内部端点，
-需要 `LKM_AUTH_HTTP_TOKEN`（compose 已作为 `LKM_AUTH_INTERNAL_TOKEN` 注给 bot）。只有 `account_level=admin` 的社区账号能进面板——面板是控制面
-（可改平台配置、装插件、看日志），没有只读角色可授予其他账号。
+**面板身份统一（集成部署强制）**：面板身份完全由社区后台接管，bot 不再维护可登录的密码。
+lkmbot 配置了 SSO 公钥后，`/auth/login`、`/auth/setup` 与 `/auth/desktop-session` 一律 403，
+唯一入口是后台签发的一次性票据（后台先校验 `account_level=admin` 与 `admin.bot_panel`）。
+`dashboard.auth_mode`（`local`/`both`/`backend`）只在**独立面板部署**（未配置 SSO 公钥）时
+生效，集成部署不要依赖它。
 
 **面板静态资源全部自托管**：字体（Outfit / Noto Sans，SIL OFL，随源码打包）、提供商图标
 （`@lobehub/icons-static-svg`，构建期打包）、语音检测运行时（构建期从 `node_modules` 复制到
@@ -548,19 +548,17 @@ compose 里 bot 侧的地址是固定的容器内网名（`http://backend:8000` 
 出现 `cdn.jsdelivr.net` / `fonts.googleapis.com` 的实际请求（`@monaco-editor/loader` 里保留的
 CDN 默认值只是死代码：面板始终在 `setupMonaco` 里注入本地打包的 monaco 实例）。
 
-**子路径前缀是单一来源**：面板涉及三处前缀，全部由 `.env` 的 `LKM_BOT_BASE_PATH`（默认 `/bot`）
+**子路径前缀是单一来源**：面板涉及两处前缀，全部由 `.env` 的 `LKM_BOT_BASE_PATH`（默认 `/bot`）
 派生，改这一处即全量跟随，不要再分别改：
 
 | 消费点 | 形态 | 来源 |
 | --- | --- | --- |
 | 网关路由 `uri` 与剥前缀正则 | 无尾斜杠 | `render.sh` 展开 `__BOT_BASE_PATH__`（compose 传 `APISIX_BOT_BASE_PATH`；k8s 取 `lkm-gateway-config/LKM_BOT_BASE_PATH`）|
 | 面板运行期 `BOT_DASHBOARD_BASE_PATH` | 无尾斜杠 | compose 展开同一变量；k8s 的 lkmbot 部署读 `lkm-gateway-config/LKM_BOT_BASE_PATH` 同一个键 |
-| 面板构建期 `VITE_BASE_PATH` | **带尾斜杠** | `LKM-bot/Dockerfile` 的 `BOT_BASE_PATH` 参数（compose 同源注入） |
 
-**首次构建**：`docker compose --profile bot build lkmbot` 会在 bot 仓库内独立构建面板，
-需要 Node 包仓库或完整本机缓存。源码本机构建使用
-`VITE_BASE_PATH=/bot/ pnpm --dir LKM-bot/dashboard build`。k8s 使用同样的 bot 镜像；
-自定义子路径时，镜像构建参数 `BOT_BASE_PATH` 应与运行期网关配置保持一致。
+**面板构建**：管理面板已作为桌面端小程序随客户端打包，bot 镜像不再包含 Node 构建阶段，
+`docker compose --profile bot build lkmbot` 只装 Python 依赖。若需浏览器访问面板，自行构建
+静态产物后通过 `--webui-dir` / `data/dist` 挂载。
 
 **systemd 单元不参与本部署**：`deploy/systemd/lkmbot.service` 是 LKM-bot standalone（系统包
 管理器 / AUR，见 `LKM-bot/docs/*/deploy/bot/sys-pm.md`）安装路径的 `systemd --user` 单元，
@@ -573,7 +571,8 @@ CDN 默认值只是死代码：面板始终在 `setupMonaco` 里注入本地打�
 同一个键（`lint-imports` 之外，另有静态测试锁两侧默认值一致）。`ttl` 是唯一的例外：只有签发侧
 消费，故挂在 auth 服务上、不进共享锚点（k8s 表里有它但 lkmbot 的 keyRef 不列），代码内另有
 300s 上界钳制。消费侧**现在会校验 `iss`**——此前签发时写入 `iss` 却从不校验，等于放行任何持同一
-audience 的签发方；不符或缺失一律 302 回面板登录页（fail-safe，不会变成 5xx）。注意
+audience 的签发方；不符或缺失一律拒绝票据（302/401，fail-safe，不会变成 5xx，也不会退回
+密码登录）。注意
 `account_level` 同时是**铸票门禁**（`mint_ticket` 与 internal 端点都拿它做相等比较），调低等于
 放宽免登范围，详见 `.env.example` 的「LKM Bot」段。
 

@@ -51,7 +51,7 @@
 |---|---|---|
 | 桌面页面、社区交互、编辑器、内置小程序 | `LKM-desktop/lib/`、`LKM-desktop/webf/` | 桌面子仓库；[README](../LKM-desktop/README.md) |
 | API、认证、异步任务 | `LKM-service/main.py` → `boot/backend.py` → `app/`、`auth/`、`core/` | 后端子仓库；[结构说明](../LKM-service/README.md#项目结构) |
-| Bot 消息、管理面板、社区 SSO | `LKM-bot/main.py` → `bot/core/initial_loader.py`；WebUI 在 `LKM-bot/dashboard/` | Bot 子仓库；[开发导航](../LKM-bot/README.md#代码结构与开发入口) |
+| Bot 消息、管理面板、社区 SSO | `LKM-bot/main.py` → `bot/core/initial_loader.py`；WebUI 在 `LKM-desktop/webf/bot-panel/` | Bot 子仓库；[开发导航](../LKM-bot/README.md#代码结构与开发入口) |
 | 统一启动、网关、容器、跨项目契约 | `dev.sh` / `dev.ps1`、`docker-compose.yml`、`deploy/`、`scripts/` | 根仓库；本目录保存跨项目架构、开发和部署文档 |
 
 应用行为变更的测试与注释放在所属子仓库；跨服务路由、环境变量或协议变化还需同步根仓库文档和

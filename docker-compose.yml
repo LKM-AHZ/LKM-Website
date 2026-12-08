@@ -44,8 +44,8 @@ services:
       APISIX_MAX_BODY_SIZE: ${LKM_MAX_UPLOAD_BYTES:-104857600}
       # bot 面板请求体上限：与上面那个**独立**（bot 单文件 512MB > 社群站 100MB）
       APISIX_BOT_MAX_BODY_SIZE: ${LKM_BOT_MAX_UPLOAD_BYTES:-550000000}
-      # bot 面板子路径前缀（默认 /bot）：路由 uri 与剥前缀正则都由它展开。与前端面板的
-      # 构建期 base / lkmbot 运行期 BOT_DASHBOARD_BASE_PATH 同源，改一处三面跟随。
+      # bot API 子路径前缀（默认 /bot）：路由 uri 与剥前缀正则都由它展开。与 lkmbot
+      # 运行期 BOT_DASHBOARD_BASE_PATH 同源，改一处两面跟随。
       APISIX_BOT_BASE_PATH: ${LKM_BOT_BASE_PATH:-/bot}
       # RS256 网关验签（批 5）：RSA 公钥 PEM 文件（容器内路径）。留空 → 网关不做 JWT
       # 校验（应用层照常验签），保持既有部署零改动可升级。生成：sh deploy/jwt/gen-keys.sh
@@ -129,7 +129,7 @@ services:
   # ── LKM Bot 社区机器人面板（AstrBot fork，profile=bot 可选组件）──
   # 启用：docker compose --profile bot up -d --build
   # 对外只经网关的**社群域子路径** /bot/：`/bot/api/*` 由网关剥前缀转发到这里（SSO、插件页面、
-  # WebSocket 与全部 v1 端点）；面板 UI 由 LKM-bot/dashboard 独立构建并由 bot 进程服务。
+  # WebSocket 与全部 v1 端点）；管理面板 UI 已随桌面端小程序发布，本服务只提供 API。
   # **刻意不发布 6185**：管理员面不该多一个绕过网关的入口。
   # 6199（OneBot v11 / NapCat WebSocket）同样不发布，接法见 docs/DEPLOYMENT.md「LKM Bot」一节。
   lkmbot:
@@ -137,8 +137,6 @@ services:
     build:
       context: ./LKM-bot
       dockerfile: Dockerfile
-      args:
-        BOT_BASE_PATH: ${LKM_BOT_BASE_PATH:-/bot}
     image: lkm-bot:latest
     environment:
       # SSO 票据协议值（audience/issuer/type/account_level）：与签发侧 auth 同源（见文件头
@@ -152,12 +150,14 @@ services:
       BOT_DASHBOARD_HOST: 0.0.0.0
       BOT_DASHBOARD_PORT: '6185'
       # 面板挂在子路径（默认 /bot）：后端据此收窄 cookie Path 与 302 Location（默认空 = 根路径）。
-      # 与前端面板构建期 base 同一变量（无尾斜杠形态，后端要的是纯前缀）。
+      # 与网关前缀同一变量（无尾斜杠形态，后端要的是纯前缀）。
       BOT_DASHBOARD_BASE_PATH: ${LKM_BOT_BASE_PATH:-/bot}
-      # 社区后台 SSO 的验签公钥（与网关同一份 jwt-public.pem，只读挂载）。公钥在 → 支持
-      # 票据免登；缺失/读不到 → 面板自动回落自带登录页（fail-safe，不影响其余功能）。
+      # 社区后台 SSO 的验签公钥（与网关同一份 jwt-public.pem，只读挂载）。**配置了这个变量
+      # 即进入后端接管模式**：面板密码登录/首启初始化/桌面会话入口全部关闭，只接受后台校验
+      # admin.bot_panel 后签发的一次性票据。公钥文件缺失/不可读 → 面板不可登录（fail-closed），
+      # 不会回落到第二套密码；只影响面板，其余 bot 功能照常。
       LKM_BOT_SSO_PUBLIC_KEY_FILE: /etc/lkm/jwt/jwt-public.pem
-      # 首启面板初始密码；留空则面板自生成随机密码并打到日志
+      # 仅独立面板部署（未配上面的 SSO 公钥）使用；集成部署下该密码无法登录。
       BOT_DASHBOARD_INITIAL_PASSWORD: ${LKM_BOT_DASHBOARD_PASSWORD:-}
       # ── bot → backend 服务通道（媒体入库 + 读文件库）──
       # 后端根地址（容器内网名固定，不需要配置）；媒体改存后端对象存储（Local/S3 同一套）。
@@ -166,7 +166,8 @@ services:
       LKM_INTERNAL_TOKEN: ${LKM_BOT_INTERNAL_TOKEN:-}
       # 发给 IM 平台的媒体 URL 的公共 origin：复用站点域名变量（公共 URL 必须从公网可拉取）
       LKM_SERVICE_PUBLIC_ORIGIN: ${LKM_ORIGIN:-}
-      # ── 面板身份统一：登录代验社区账号 ──
+      # ── 独立面板（未配 SSO 公钥）的社区账号登录代验 ──
+      # 集成部署已改由 SSO 接管，下面两项不再参与面板登录。
       # AUTH 进程地址（容器内网名固定）+ 与 backend 同一把内部令牌
       LKM_AUTH_BASE_URL: http://auth:${LKM_AUTH_PORT:-8001}
       LKM_AUTH_INTERNAL_TOKEN: ${LKM_AUTH_HTTP_TOKEN:-}

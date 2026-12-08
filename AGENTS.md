@@ -6,7 +6,7 @@ This root repository owns local orchestration, `docker-compose.yml`, deployment 
 
 - `LKM-desktop/`: Flutter desktop client; application code in `lib/`, tests in `test/`, and embedded mini apps in `webf/`.
 - `LKM-service/`: FastAPI backend; business modules in `app/`, authentication in `auth/`, shared code in `core/`, migrations in `alembic/` and `alembic_auth/`, and tests in `tests/`.
-- `LKM-bot/`: Python bot in `bot/`, dashboard in `dashboard/`, and tests in `tests/`.
+- `LKM-bot/`: Python bot in `bot/` and tests in `tests/`; the admin panel UI lives in `LKM-desktop/webf/bot-panel/`.
 
 Make code changes and commits in the owning submodule. Check its own `AGENTS.md` when present; update the root submodule pointer separately.
 
@@ -23,7 +23,7 @@ Run checks from the relevant submodule:
 
 ## Coding Style & Testing Guidelines
 
-Use four spaces and `snake_case` for Python; backend Ruff uses an 88-character line limit. Dart uses the repository formatter and existing naming patterns. The Bot dashboard uses its existing TypeScript conventions. Name Python tests `test_*.py` and Dart tests `*_test.dart`. Add focused regression tests for behavior changes. Backend `pytest` excludes `integration` tests by default; database tests require PostgreSQL. No repository-wide coverage threshold is documented.
+Use four spaces and `snake_case` for Python; backend Ruff uses an 88-character line limit. Dart uses the repository formatter and existing naming patterns. The bot panel in `LKM-desktop/webf/bot-panel` uses its existing TypeScript conventions. Name Python tests `test_*.py` and Dart tests `*_test.dart`. Add focused regression tests for behavior changes. Backend `pytest` excludes `integration` tests by default; database tests require PostgreSQL. No repository-wide coverage threshold is documented.
 
 ## Commit & Pull Request Guidelines
 

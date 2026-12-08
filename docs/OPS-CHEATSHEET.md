@@ -93,7 +93,7 @@ docker compose exec auth python scripts/admin_ops.py reset-2fa <用户名> --yes
 `create` 省略密码时交互输入。后台危险操作要求有效的 2FA 信任；管理员 cookie 使用
 Secure 属性，应通过 HTTPS 访问。Bot 换票额外要求 `admin.bot_panel` 权限，默认授予
 `admin:super_admin`；以 `/api/v1/admin/auth/me` 返回的权限为准。
-Bot 面板使用社群域的 `/bot/`，无需独立域名或证书。
+Bot 面板 UI 随桌面客户端发布；bot 的 API 使用社群域 `/bot/`，无需独立域名或证书。
 
 ## 证书
 

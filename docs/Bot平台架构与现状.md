@@ -26,12 +26,12 @@ main.py
        └─ BotDashboard
             ├─ FastAPI ASGI API
             ├─ Hypercorn
-            └─ 内置静态面板（bot/dashboard/dist；data/dist 可显式覆盖）
+            └─ 可选外部静态面板（--webui-dir / data/dist 显式挂载）
 ```
 
 - 默认 HTTP 服务端口为 `6185`（`bot/core/config/default.py` 的 `dashboard.port`）。
-- 管理面板前端在 `LKM-bot/dashboard/` 独立构建，由 bot 服务 `bot/dashboard/dist/`；
-  `--webui-dir` / `data/dist` 保留为显式覆盖，网关将 `/bot/` 的 UI/API 均转发到 bot。
+- 管理面板前端位于桌面端 `LKM-desktop/webf/bot-panel/` 并随客户端打包；bot 本身只提供
+  API。若需浏览器访问面板，可用 `--webui-dir` / `data/dist` 显式挂载独立构建的静态产物。
 - 启动命令为 `uv run main.py`；容器镜像暴露 `6185`，入口同为 `python main.py`。
 
 ## 3. 消息处理流水线
@@ -100,7 +100,7 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
 
 ### 6.2 前端
 
-`LKM-bot/dashboard/` 是基于 Vuetify 的 Vue 3 SPA，源码和构建均由 bot 仓库维护：
+管理员面板是基于 Vuetify 的 Vue 3 SPA，源码在桌面端 `LKM-desktop/webf/bot-panel/`，随客户端打包；路由组：
 
 | 路由组         | 功能                                    |
 | -------------- | --------------------------------------- |
@@ -114,11 +114,12 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
 | `/data/*`      | 统计、会话、控制台、Trace               |
 | `/chat`        | 独立聊天与调试面板                      |
 
-前端构建期通过 `VITE_BASE_PATH` 决定面板挂在根路径还是子路径（LKM 默认 `/bot/`，由部署参数统一注入）；API/WS/EventSource/iframe
+面板作为桌面端小程序随客户端打包（内嵌构建用相对 base）；独立部署时可用
+`VITE_BASE_PATH` 决定挂在根路径还是子路径（LKM 默认 `/bot/`）。API/WS/EventSource/iframe
 路径由 `src/api/base.ts` 与拦截器统一补前缀。
 
-> 面板由 bot 镜像的独立 Node 构建阶段生成，内置在 Python 运行镜像中；网关剥前缀后将
-> 静态 UI 与 API 都送给 lkmbot:6185。桌面、API 与 Bot 面板各自独立构建。
+> bot 镜像是 API-only，网关剥前缀后把 `/bot/api/*` 送给 lkmbot:6185；桌面端通过小程序
+> 宿主加载同一份面板产物。
 
 ## 7. LKM 定制层
 
@@ -128,16 +129,19 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
   和 302 Location；默认空 = 根路径。
 - **面板 SSO**：`sso.py` 用社区后台签发的一次性 RS256 票据换取面板会话：
   - 校验 `iss` / `aud=lkm:bot` / `type=bot_sso` / `account_level=admin`；
-  - 校验 `jti` 一次性，失败统一 302 回面板登录页；
+  - 校验 `jti` 一次性，失败统一拒绝（集成部署下没有可用的密码登录页）；
   - 公钥只读，票据 60 秒过期，响应带 `no-store` / `no-referrer`；
+  - 设为 `LKM_BOT_SSO_PUBLIC_KEY(_FILE)` 即进入「后端接管」模式：密码登录、首启初始化与
+    桌面会话入口关闭，只有后台校验过 `admin.bot_panel` 的票据能建立面板会话；
   - 当前 `jti` 表在进程内存，**默认假设面板单副本**；扩多副本前必须改为共享存储。
 - **后端服务通道**：`backend_client.py` 是 bot → LKM-service 的唯一出口（`LKM_SERVICE_BASE_URL`
   + `LKM_INTERNAL_TOKEN`），负责媒体上传/重签/删除与文件库只读；`bot/core/media_storage.py`
   决定每条媒体是走后端还是回落本地 token 服务（开关是面板配置 `media_storage_mode`），调用点只有一处
   （`components.py` 的 `register_to_file_service` 与 `result_decorate/stage.py` 的 TTS/T2I）。
-- **账号统一**：`account_auth.py` 在面板配置 `dashboard.auth_mode` 为 `both`/`backend` 时把面板登录的
-  账号密码转给 AUTH 内部端点校验（`/api/v1/auth/internal/verify-password`），只接受
-  `account_level=admin`；面板会话仍由 bot 自己签发，`backend` 模式下 AUTH 不可用即失败。
+- **账号统一**：`account_auth.py` 在**独立面板部署**（未配置 SSO 公钥）且
+  `dashboard.auth_mode` 为 `both`/`backend` 时，把面板登录的账号密码转给 AUTH 内部端点校验
+  （`/api/v1/auth/internal/verify-password`），只接受 `account_level=admin`。接入社区 SSO 后
+  该路径整体关闭，面板会话只由后台票据建立。
 
 ### 7.1 媒体与文件的双向链路
 
@@ -183,11 +187,11 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
 uv sync
 uv run main.py
 
-# Dashboard
-cd dashboard
+# Bot 面板（桌面端 webf 小程序）
+cd LKM-desktop/webf/bot-panel
 pnpm install
 pnpm dev          # 默认 3000，/api 代理到 127.0.0.1:6185
-pnpm build
+cd .. && node build.mjs   # 产出 assets/webf/bot-panel/
 
 # 质量门禁
 uv run ruff check .
@@ -197,8 +201,8 @@ uv run pytest
 
 目录归属和生成产物规则见 [Bot 开发入口](../LKM-bot/README.md#代码结构与开发入口)。
 API 路由在 `bot/dashboard/api/` 装配，前端客户端由 `openspec/openapi-v1.yaml` 经
-`@hey-api/openapi-ts` 生成到 `dashboard/src/api/generated/`。当前 package.json 没有
-`generate:api` 脚本；API 变化时按子仓库现有生成配置与工具同步产物。
+`@hey-api/openapi-ts` 生成到 `LKM-desktop/webf/bot-panel/src/api/generated/`。当前
+package.json 没有 `generate:api` 脚本；API 变化时按现有生成配置与工具同步产物。
 
 ## 11. 维护边界
 
@@ -206,4 +210,5 @@ API 路由在 `bot/dashboard/api/` 装配，前端客户端由 `openspec/openapi
   对上游文件的本地修改。
 - 插件 API、Dashboard API 和 OpenAPI schema 变更时，必须同步更新 Dashboard client 与测试。
 - 面板部署在子路径时，所有浏览器可见的绝对路径必须经过 base path 工具，不得直接拼 `/api`。
-- SSO 是显式票据换取，不允许降级为“信任社区 Cookie”；没有公钥时必须回落到面板登录页。
+- SSO 是显式票据换取，不允许降级为“信任社区 Cookie”；配置了公钥后不允许回落到面板密码登录
+  （公钥不可读时面板不可用，属 fail-closed）。

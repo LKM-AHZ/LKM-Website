@@ -263,8 +263,8 @@ uv run python scripts/check_raw_sql.py # 裸 SQL 门禁:业务查询必须走 OR
 ## 五、桌面与 Bot 面板开发
 
 桌面客户端在 `LKM-desktop/` 开发，复用同仓库的编辑器与原生 UI。内置小程序源码位于
-`webf/`，其构建资源随桌面客户端打包。Bot 面板位于 `LKM-bot/dashboard/`，使用自己的
-锁文件，构建到 `bot/dashboard/dist/` 并由 bot 进程服务。
+`webf/`，其构建资源随桌面客户端打包。Bot 管理面板也是其中的小程序，源码在
+`LKM-desktop/webf/bot-panel/`，构建到 `assets/webf/bot-panel/`；`LKM-bot` 只提供面板 API。
 
 具体开发与构建命令以各子仓库 README 和 package.json 为准。
 
