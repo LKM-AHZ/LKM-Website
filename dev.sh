@@ -282,6 +282,11 @@ fi
 if [ "$MODE" != "desktop" ]; then
   require_cmd uv
   require_cmd python3
+  if [ ! -f "$AUTH_DIR/auth/main.py" ]; then
+    error "未找到 $AUTH_DIR/auth/main.py（auth 子模块未初始化？）。"
+    hint "请先运行：git submodule update --init --recursive"
+    exit 1
+  fi
   if [ "$NO_RUN" = false ]; then
     validate_port BACKEND_PORT "$BACKEND_PORT"
     validate_port GATEWAY_PORT "$GATEWAY_PORT"

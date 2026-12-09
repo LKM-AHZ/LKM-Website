@@ -322,6 +322,11 @@ if ($Mode -ne "desktop") {
         Write-Hint "请先运行：git submodule update --init --recursive"
         exit 1
     }
+    if (-not (Test-Path -LiteralPath (Join-Path $AuthDir "auth/main.py"))) {
+        [Console]::Error.WriteLine("[lkm:error] auth 子模块未初始化: $AuthDir")
+        Write-Hint "请先运行：git submodule update --init --recursive"
+        exit 1
+    }
 }
 if ($Mode -ne "back") {
     Require-Command "flutter"

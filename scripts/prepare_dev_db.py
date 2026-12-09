@@ -10,9 +10,9 @@ sys.path.insert(0, str(BACKEND_DIR))
 from auth.db.init import init_auth_db  # noqa: E402
 from auth.db.session import dispose_auth_engine  # noqa: E402
 from boot.assemble import assemble  # noqa: E402
-from core.config import settings  # noqa: E402
-from core.db.init_db import init_db  # noqa: E402
-from core.db.session import dispose_engine  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db.init_db import init_db  # noqa: E402
+from app.db.session import dispose_engine  # noqa: E402
 
 
 async def prepare() -> None:

@@ -22,7 +22,16 @@ _HOP_HEADERS = {
     "transfer-encoding",
     "keep-alive",
 }
-_AUTH_PREFIX = "/api/v1/auth/"
+# ``/develop`` 的公开应用资料、Connect 校验与后台会话写面（登录/刷新/2FA/登出/角色）
+# 由 AUTH 提供；看板目录 ``/develop/apps/board`` 与只读的 ``/admin/auth/me`` 仍在 backend。
+_AUTH_PREFIXES = (
+    "/api/v1/auth/",
+    "/api/v1/admin/auth/",
+    "/api/v1/develop/",
+)
+_BACKEND_PATHS = {"/api/v1/develop/apps/board", "/api/v1/admin/auth/me"}
+# JWKS 按规范挂在站点根、不经 api_prefix，由 AUTH 进程提供。
+_AUTH_PATHS = {"/.well-known/jwks.json"}
 
 
 class _Upstream:
@@ -40,7 +49,10 @@ class _Gateway:
         self.auth = auth
 
     def target_for(self, path: str) -> _Upstream:
-        if path.startswith(_AUTH_PREFIX):
+        route = path.split("?", 1)[0]
+        if route in _BACKEND_PATHS:
+            return self.backend
+        if route in _AUTH_PATHS or route.startswith(_AUTH_PREFIXES):
             return self.auth
         return self.backend
 
@@ -110,5 +122,10 @@ def main() -> None:
 if __name__ == "__main__":
     _self = _Gateway(_Upstream("h", 1), _Upstream("h", 2))
     assert _self.target_for("/api/v1/auth/challenge").port == 2
+    assert _self.target_for("/api/v1/develop/apps/demo").port == 2
+    assert _self.target_for("/api/v1/develop/connect/demo/validate").port == 2
+    assert _self.target_for("/api/v1/develop/apps/board").port == 1
+    assert _self.target_for("/api/v1/admin/auth/login").port == 2
     assert _self.target_for("/api/v1/admin/auth/me").port == 1
+    assert _self.target_for("/.well-known/jwks.json").port == 2
     main()

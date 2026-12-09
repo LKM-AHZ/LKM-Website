@@ -71,8 +71,11 @@ run_prism() {
   # to watch the whole tree and dies with ENOSPC on machines with a low inotify
   # limit.
   cd "$CACHE"
+  # --errors: a request/response that violates the contract is answered with an
+  # error instead of a silently mocked success, so undeclared request bodies
+  # and missing fields surface during development instead of being papered over.
   exec npx -y @stoplight/prism-cli@5.16.0 mock openapi.mock.json \
-    --host 127.0.0.1 --port "$PRISM_PORT"
+    --host 127.0.0.1 --port "$PRISM_PORT" --errors
 }
 
 run_record() {

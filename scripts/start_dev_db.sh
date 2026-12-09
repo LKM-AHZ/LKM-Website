@@ -30,8 +30,8 @@ if [ -f "$ENV_FILE" ]; then
 import sys
 from pathlib import Path
 
-from core.config import settings
-from core.secrets import reveal
+from app.config import settings
+from app.secrets import reveal
 
 if (
     settings.db_host not in {"localhost", "127.0.0.1"}

@@ -9,8 +9,8 @@ import asyncpg
 BACKEND_DIR = Path(__file__).resolve().parents[1] / "LKM-service"
 sys.path.insert(0, str(BACKEND_DIR))
 
-from core.config import settings  # noqa: E402
-from core.secrets import reveal  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.secrets import reveal  # noqa: E402
 
 
 async def check_database() -> None:
