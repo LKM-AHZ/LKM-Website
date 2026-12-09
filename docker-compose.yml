@@ -22,7 +22,7 @@ services:
   apisix-render:
     # 纯 shell sidecar（只跑 render.sh 的 sh/awk/sed/openssl），非 Web 服务器角色：
     # 用最小 alpine，不借用任何 Web 服务器镜像。
-    image: alpine:3.20
+    image: alpine:3.25
     entrypoint: ['sh', '/src/render.sh']
     environment:
       # 网关配置的**单一来源**：路由 hosts 与 CORS 来源由域名变量展开，请求体上限与后端LKM_MAX_UPLOAD_BYTES 取同一个 env。
@@ -61,7 +61,7 @@ services:
 
   # 微型 ACME http-01 responder（非网关角色，仅服务 certbot webroot；见 apisix.yaml acme-challenge 路由）
   acme-webroot:
-    image: nginx:1.29-alpine
+    image: nginx:1.31-alpine
     volumes:
       - ./deploy/apisix/acme-webroot.conf:/etc/nginx/conf.d/default.conf:ro
       - certbot_www:/var/www/certbot:ro
@@ -70,7 +70,7 @@ services:
       - lkm
 
   apisix:
-    image: apache/apisix:3.19.0-debian
+    image: apache/apisix:3.21.0-debian
     depends_on:
       apisix-render:
         condition: service_healthy
@@ -203,7 +203,7 @@ services:
   # 启用：LKM_OTEL_ENABLED=true 且 LKM_OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces
   # 后 `docker compose --profile otel up -d`。
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.164.0-386
+    image: otel/opentelemetry-collector-contrib:0.166.0-386
     profiles: ['otel']
     command: ['--config=/etc/otelcol/config.yaml']
     volumes:
@@ -245,7 +245,7 @@ services:
       - lkm
 
   vector:
-    image: timberio/vector:0.61.0-alpine
+    image: timberio/vector:0.63.0-alpine
     profiles: ['clickhouse']
     depends_on:
       clickhouse:
@@ -266,7 +266,7 @@ services:
   # Prometheus 指标抓取：只抓 backend 的 /metrics
   # 默认不启。
   prometheus:
-    image: prom/prometheus:v3.15.1
+    image: prom/prometheus:v3.16.0
     profiles: ['monitoring']
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
@@ -284,7 +284,7 @@ services:
 
   # 告警配置渲染：alertmanager 不接受环境变量（只吃 --config.file）。
   alertmanager-render:
-    image: alpine:3.20
+    image: alpine:3.25
     profiles: ['monitoring']
     entrypoint: ['sh', '/src/render.sh']
     environment:
@@ -302,7 +302,7 @@ services:
 
   # 告警投递：把 deploy/prometheus/rules 算出的告警真正送到人手上。
   alertmanager:
-    image: prom/alertmanager:v0.34.2
+    image: prom/alertmanager:v0.35.1
     profiles: ['monitoring']
     depends_on:
       # 必须等渲染完成：单文件 bind 的源不存在时 Docker 会把挂载点建成**目录**，
@@ -326,7 +326,7 @@ services:
   # deploy/grafana/provisioning 预置（QPS/P50/P95/错误率/outbox 积压/Pulsar lag）。
   # 默认只绑回环，公网暴露请自行经网关加鉴权。
   grafana:
-    image: grafana/grafana:13.3.0
+    image: grafana/grafana:13.3.2
     profiles: ['monitoring']
     depends_on:
       - prometheus
@@ -377,7 +377,7 @@ services:
       - lkm
 
   infisical:
-    image: infisical/infisical:v0.167.6
+    image: infisical/infisical:v0.167.23
     profiles: ['infisical']
     depends_on:
       infisical-db:
@@ -538,7 +538,7 @@ services:
   # 管理端口仅容器网络内暴露；凭据与 URL 由 .env 的 RABBITMQ_DEFAULT_PASS /
   # LKM_RABBITMQ_URL 提供（密码须 URL 编码且两处一致）。
   rabbitmq:
-    image: rabbitmq:4.2-management-alpine
+    image: rabbitmq:4.4-management-alpine
     hostname: rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-lkm}
@@ -561,7 +561,7 @@ services:
   # 检索引擎 P2（可选：`--profile search`）。中文分词开箱（CJK 按字切分），
   # 正好补 P1 的「2 字中文退化为顺序扫描」；主键固定 id 由应用侧建索引时声明。
   meilisearch:
-    image: getmeili/meilisearch:v1.56
+    image: getmeili/meilisearch:v1.59
     profiles: ['search']
     environment:
       MEILI_ENV: production
@@ -579,7 +579,7 @@ services:
   # 检索引擎 P3（可选：`--profile search`）。单节点、关闭安全插件（内网部署）；
   # 中文分词依赖集群侧插件（ik/smartcn），未装则用 standard 分析器，见 §8 登记。
   opensearch:
-    image: opensearchproject/opensearch:3.9.0
+    image: opensearchproject/opensearch:3.10.1
     profiles: ['search']
     environment:
       discovery.type: single-node
@@ -1486,7 +1486,7 @@ services:
 
   # 一次性：建库建表（bootstrap + sync up + async up），跑完即退。
   signoz-migrator:
-    image: signoz/signoz-otel-collector:v0.144.15
+    image: signoz/signoz-otel-collector:v0.166.0
     profiles: ['signoz']
     depends_on:
       signoz-clickhouse:
@@ -1508,7 +1508,7 @@ services:
       - signoz
 
   signoz-otel-collector:
-    image: signoz/signoz-otel-collector:v0.144.15
+    image: signoz/signoz-otel-collector:v0.166.0
     profiles: ['signoz']
     depends_on:
       signoz-clickhouse:
@@ -1542,7 +1542,7 @@ services:
       - signoz
 
   signoz:
-    image: signoz/signoz:v0.149.0
+    image: signoz/signoz:v0.153.0
     profiles: ['signoz']
     depends_on:
       signoz-clickhouse:
