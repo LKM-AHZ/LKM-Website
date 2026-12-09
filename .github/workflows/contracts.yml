@@ -103,6 +103,35 @@ jobs:
           LKM_REQUIRE_MONOREPO: "1"
         run: uv run pytest tests/deploy -q
 
+  core-contracts:
+    name: 跨仓契约一致性
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 为实现「跨仓库只走网络、不走 import」，service 侧持 core/，auth 侧持同名契约
+      # 模块（位于 LKM-auth/auth/——该仓早期把底座放在独立 core/ 包，后已并入 auth/）。
+      # 两侧允许各自演进——实现是各仓内部细节；不可分叉的只有**跨网契约**
+      # （端口签名、数据模型、错误码、角色表）。两侧分叉的表现是静默错位
+      # （一侧认为 token 有效、另一侧认为无效），不会报错，故必须有门禁。
+      # 脚本只比对两侧都存在的契约文件：部分端口协议仅 service 侧声明（auth 只提供实现）。
+      - name: 检出子模块
+        run: |
+          set -eu
+          git submodule sync --recursive
+          git submodule update --init --recursive LKM-service LKM-auth
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+      - name: 安装后端依赖
+        working-directory: LKM-service
+        run: uv sync --frozen
+      - name: 校验跨仓契约一致
+        working-directory: LKM-service
+        # 不加 --allow-missing：本 job 已检出两仓，缺 LKM-auth 属于配置错误，
+        # 退化成 skip 会变成「绿灯但契约一条没验」。
+        run: uv run python scripts/check_core_drift.py
+
   doc-links:
     name: 文档链接
     runs-on: ubuntu-latest

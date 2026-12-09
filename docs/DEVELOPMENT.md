@@ -33,7 +33,7 @@ LKM-Website/                  # 根仓库(编排入口,含 docker-compose.yml / 
 ├── LKM-desktop/              # Flutter 桌面客户端与 Vue/WebF 内置小程序
 ├── LKM-service/              # 后端(FastAPI,REST /api/v1 + GraphQL)
 ├── LKM-bot/                  # 机器人(bot)
-└── LKM-auth/                 # 认证独立仓：core/ + auth/ 源码与 auth 迁移链
+└── LKM-auth/                 # 认证独立仓：auth/ 源码（底座已并入 auth/，无独立 core/）与 auth 迁移链
 ```
 
 > 子项目彼此独立,各自有 `.git`。根仓库只放编排、部署资产与跨项目文档。
@@ -143,7 +143,7 @@ flutter run --dart-define=LKM_SERVER_URL=http://127.0.0.1:8002
 | 根仓库 | 文档链接 | `python3 scripts/check_doc_links.py` |
 | 根仓库 | 子模块指针 | `python3 scripts/check_submodule_pointers.py`（指针可达 + 子仓 CI 结论） |
 | 根仓库 | compose 插值 | `docker compose config --quiet`（先按 `.env.example` 导出必填变量） |
-| LKM-service + LKM-auth | lint / 边界 / 类型 / 迁移链 | `uv run ruff check --config pyproject.toml app boot tests scripts ../LKM-auth/core ../LKM-auth/auth`、`PYTHONPATH=../LKM-auth uv run lint-imports`、`uv run ty check --extra-search-path ../LKM-auth app boot scripts ../LKM-auth/core ../LKM-auth/auth`、`uv run python scripts/check_migrations.py`（自动定位 LKM-auth） |
+| LKM-service + LKM-auth | lint / 边界 / 类型 / 迁移链 | `uv run ruff check --config pyproject.toml app boot tests scripts ../LKM-auth/auth`、`PYTHONPATH=../LKM-auth uv run lint-imports`、`uv run ty check --extra-search-path ../LKM-auth app boot scripts ../LKM-auth/auth`、`uv run python scripts/check_migrations.py`（自动定位 LKM-auth） |
 | LKM-service | 测试 | `uv run pytest -q`（需要 PostgreSQL） |
 | LKM-desktop | 静态检查 / 测试 | `flutter analyze`、`flutter test`；WebF 改动再跑 `webf/package.json` 对应检查 |
 | LKM-bot | 类型 / 格式 / 测试 | `uv run ty check .`、`uv run ruff format --check .`、`uv run pytest` |
@@ -158,7 +158,7 @@ flutter run --dart-define=LKM_SERVER_URL=http://127.0.0.1:8002
 
 ### 环境变量
 
-后端通过 `LKM_` 前缀读取环境变量(详见 `core/config.py`)。宽松环境
+后端通过 `LKM_` 前缀读取环境变量(详见 `app/config.py`)。宽松环境
 （`dev`/`local`/`test`，默认 `dev`）允许开发值；其他环境执行生产密钥校验。
 
 本地若需显式配置,可在 `LKM-service/` 建 `.env`:
@@ -253,11 +253,11 @@ uv run python scripts/check_raw_sql.py # 裸 SQL 门禁:业务查询必须走 OR
 `DEMO_ADMIN/DEMO_ADMIN_PASSWORD` 做文件审核。
 
 **数据库访问一律走 ORM**:PostgreSQL 查询用 SQLAlchemy ORM 与
-`core/db/repository.py` 的 `AsyncRepository` 表达,不要写裸 SQL——基类已内置软删除过滤、
+`app/db/repository.py` 的 `AsyncRepository` 表达,不要写裸 SQL——基类已内置软删除过滤、
 批量 upsert(`pg_upsert`)、`update_where`/`hard_delete_where` 等,service 层也靠它守住
 「只 flush、不 commit」的分层契约。只有 ORM 无法表达的场景才允许原生 SQL:DDL/索引/扩展
-装配与 TimescaleDB 策略(`core/db/init_db.py`)、列的 `server_default` 调 PG 函数
-(`core/db/base.py`)、健康探活 `SELECT 1`、以及 ClickHouse(独立客户端,无 ORM)。
+装配与 TimescaleDB 策略(`app/db/init_db.py`)、列的 `server_default` 调 PG 函数
+(`app/db/base.py`)、健康探活 `SELECT 1`、以及 ClickHouse(独立客户端,无 ORM)。
 `scripts/check_raw_sql.py` 用 AST 扫描守住这条线,放行名单在脚本的 `ALLOWLIST` 里
 (新增条目须确认确属 ORM 无法表达的场景)。
 

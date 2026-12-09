@@ -1,4 +1,5 @@
 .claude
+.workbuddy
 .env
 .env.*
 !.env.example

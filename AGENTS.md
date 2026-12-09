@@ -8,7 +8,12 @@ This root repository owns local orchestration, `docker-compose.yml`, deployment 
 - `LKM-service/`: FastAPI backend; business modules in `app/`, assemble root in `boot/`, business migrations in `alembic/`, and tests in `tests/`.
 - `LKM-bot/`: Python bot in `bot/` and tests in `tests/`; the admin panel UI lives in `LKM-desktop/webf/bot-panel/`.
 
-`core/` and `auth/` live in the separate `LKM-auth` repository (a root submodule), together with the `alembic/` chain. `LKM-service` consumes it through `PYTHONPATH` (CI checks it out at `LKM-service/LKM-auth`; locally keep it at `LKM-Website/LKM-auth`, i.e. `../LKM-auth` from `LKM-service`).
+Neither repository has a standalone `core/` package any more: shared infrastructure lives inside the application package on each side.
+
+- `LKM-service`: `app/` is the single top-level package — business modules (`app/modules`), contracts (`app/contracts`), flows (`app/flows`) and the former `core/` infrastructure (`app/db`, `app/bus`, `app/ports`, `app/storage`, `app/plugins`, plus `app/config.py`, `app/err.py`, …). `boot/` remains the composition root. An import-linter contract keeps the infrastructure layer from depending on business modules.
+- `LKM-auth`: `auth/` holds the authentication domain plus its own infrastructure (`auth/db`, `auth/bus`, `auth/ports`, `auth/storage`, `auth/flows`), together with the `alembic/` chain.
+
+`LKM-service` consumes `LKM-auth` through `PYTHONPATH` (CI checks it out at `LKM-service/LKM-auth`; locally keep it at `LKM-Website/LKM-auth`, i.e. `../LKM-auth` from `LKM-service`). Cross-repository calls go over HTTP only — no cross-repo imports.
 
 Make code changes and commits in the owning submodule/repository. Check its own `AGENTS.md` when present; update the root submodule pointer separately.
 
@@ -19,7 +24,7 @@ Run `git submodule update --init --recursive` after cloning. From the root, `./d
 Run checks from the relevant submodule:
 
 - Desktop: `flutter analyze && flutter test`; run the `webf/` package checks when changing mini apps.
-- Backend (from `LKM-service`, with `LKM-auth` at `../LKM-auth`): `uv run pytest && uv run ty check --extra-search-path ../LKM-auth app boot scripts ../LKM-auth/core ../LKM-auth/auth && PYTHONPATH=../LKM-auth uv run lint-imports && uv run ruff check --config pyproject.toml app boot scripts ../LKM-auth/core ../LKM-auth/auth && uv run python scripts/check_raw_sql.py && uv run python scripts/check_migrations.py`.
+- Backend (from `LKM-service`, with `LKM-auth` at `../LKM-auth`): `uv run pytest && uv run ty check --extra-search-path ../LKM-auth app boot scripts ../LKM-auth/auth && PYTHONPATH=../LKM-auth uv run lint-imports && uv run ruff check --config pyproject.toml app boot scripts ../LKM-auth/auth && uv run python scripts/check_raw_sql.py && uv run python scripts/check_migrations.py`.
 - Bot: `python -m pytest`.
 - Root contracts/docs: `cd LKM-service && uv run pytest tests/deploy -q`, `python3 scripts/check_doc_links.py`, `python3 scripts/check_submodule_pointers.py`.
 

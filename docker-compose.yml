@@ -663,8 +663,6 @@ services:
     build:
       context: ./LKM-service
       dockerfile: Dockerfile
-      additional_contexts:
-        lkm_auth: ./LKM-auth
     image: lkm-service:latest
     depends_on:
       postgres:
@@ -818,11 +816,12 @@ services:
       - lkm
 
   # AUTH 独立进程：与单体的 backend 同镜像(同代码库/同配置源)、异 command。
-  # 跑只读/认证面 `auth.main:app`，自持 DB+Redis 依赖与专属 /liveness|/readiness 健康缝。
-  # 纯增量、不改单体拓扑：仅内网暴露(无主机端口映射，B1.2 才由 APISIX 反代接出)。
-  # healthcheck 打本进程自己的 /liveness：进程能应答即心跳 OK；依赖就绪由 below depends_on 判定。
+  # **独立镜像**：auth 不再复用 service 镜像（跨仓库只走网络，两侧互不含对方源码）。
   auth:
-    image: lkm-service:latest
+    build:
+      context: ./LKM-auth
+      dockerfile: Dockerfile
+    image: lkm-auth:latest
     command: ['python', '-m', 'auth.main']
     depends_on:
       postgres:
