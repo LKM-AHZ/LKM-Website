@@ -73,7 +73,7 @@
 > 该配置适合本地验证，生产持久化需求应另行部署可靠 broker。
 >
 > 初始化脚本开启并回读 namespace 的 schema 校验策略。payload 的函数名、参数形状与 routing key
-> 由应用层 `LKM-service/core/event_contract.py` 强制，不能以 broker 开关替代应用契约。
+> 由应用层 `LKM-auth/core/event_contract.py` 强制，不能以 broker 开关替代应用契约。
 > 对应测试见 `tests/test_event_contract.py` 与 `tests/deploy/test_pulsar_config.py`。
 
 ### 消息总线：RabbitMQ（默认）与切回 Pulsar
@@ -693,7 +693,7 @@ Compose 与 K8s 的镜像版本、默认 broker 及组件覆盖存在差异，�
 
 L2 缓存 / 跨进程锁 / 限流 / pub-sub 的后端默认是 **Redis 7**，可整套换成 **Dragonfly**
 （内存效率、单实例多核更好）。两者共用同一套 RESP 协议，后端的唯一客户端是
-`LKM-service/app/core/redis.py` 的 `Redis.from_url(settings.redis_url)`，故**切换不改任何
+`LKM-auth/core/redis.py` 的 `Redis.from_url(settings.redis_url)`，故**切换不改任何
 应用代码**，只改部署侧的镜像与启动参数；Service 名（redis）与 URL（`redis://redis:6379/0`）
 都不变。
 
@@ -865,7 +865,7 @@ AUTH 库用户数、业务库关键表计数。检查通过后清理演练项目
 | 链 | 目录 | 配置文件 | 覆盖 |
 |---|---|---|---|
 | 业务库 | `LKM-service/alembic/versions/` | `alembic.ini` | 业务域全部表(含 `user_dim` 宽表) |
-| auth 库 | `LKM-service/alembic_auth/versions/` | `alembic.auth.ini` | 认证、用户、角色、Tinode 映射及聊天封禁表 |
+| auth 库 | `LKM-auth/alembic/versions/` | `alembic.auth.ini` | 认证、用户、角色、Tinode 映射及聊天封禁表 |
 
 **默认通道仍是 `LKM_USE_ALEMBIC=false`(create_all)**,迁移链是生产后备;两者不混用。
 

@@ -1,21 +1,12 @@
 # OTel 采集变量（worker / scheduler / outbox / dlq 等非 ASGI 进程共用）。
-# 这些进程没有 FastAPI app，但同样需要 provider 才能导出消费/调度/发布 span 与
-# inject 进消息的 trace 上下文。默认关；配合 `--profile otel --profile signoz` 与
-# LKM_OTEL_ENABLED=true 生效。backend/auth 各自显式声明（服务名后缀不同）。
 x-otel-env: &otel-env
   LKM_OTEL_ENABLED: ${LKM_OTEL_ENABLED:-false}
   LKM_OTEL_EXPORTER_OTLP_ENDPOINT: ${LKM_OTEL_EXPORTER_OTLP_ENDPOINT:-}
   LKM_OTEL_SAMPLE_RATIO: ${LKM_OTEL_SAMPLE_RATIO:-0.1}
 
-# bot 面板 SSO 票据的**协议值**：签发侧 auth 与消费侧 lkmbot 必须逐字同值（audience 不符
-# 票据被拒、issuer/type 不符同样被拒），而两者分属不同部署单元/仓库，无法共享 import —— 故
-# 单一来源落在这里：默认值只写一次，两个服务经 YAML 锚点注入**同名**变量。
+# bot 面板 SSO 票据的**协议值**：签发侧 auth 与消费侧 lkmbot 必须逐字同值。
 # 锚点内是**两侧都消费**的四个值；TTL 只签发侧消费，故不进锚点、单独挂在 auth 服务上。
-# account_level 同时是铸票门禁（改它=改谁能免登），type/account_level 两侧必须同值。
-# 后台 worker 的统一资源上限：它们与 backend 共镜像，但只跑消费/批处理，给更小的额度。
-# 单机 compose 没有编排层隔离，不设上限时一个泄漏的消费者就能把宿主吃满、连带 PG 挂掉。
-# 刻意写成字面值而非常规 env 旋钮：compose 引用的每个 LKM_* 都必须能追溯到 Settings 字段
-# 或 .env.example（tests/deploy/test_env_contract.py 强制），只为调限额新增环境变量不划算。
+# account_level 同时是铸票门禁，type/account_level 两侧必须同值。
 x-worker-limits: &worker-limits
   mem_limit: 1g
   cpus: 1.0
@@ -28,10 +19,6 @@ x-bot-sso-env: &bot-sso-env
 
 services:
   # ── APISIX 网关 ──
-  # standalone 模式（yaml config_provider，无 etcd）：路由模板 deploy/apisix/apisix.yaml 中的
-  # `# __SSL_SECTION__` 占位由 apisix-render 用 certbot 证书渲染为内联 PEM 的 ssls 段，
-  # 写入宿主目录 deploy/apisix/rendered（该目录由 docker 按需创建，已在 .gitignore 中），
-  # APISIX 监测 mtime 自动 reload。
   apisix-render:
     # 纯 shell sidecar（只跑 render.sh 的 sh/awk/sed/openssl），非 Web 服务器角色：
     # 用最小 alpine，不借用任何 Web 服务器镜像。
@@ -93,11 +80,6 @@ services:
       - '80:9080'
       - '443:9443'
     volumes:
-      # config.yaml 与 apisix.yaml 都取 apisix-render 的**渲染产物**（不再是仓库原文件）：
-      # config.yaml 里的上游 DNS 由 render 从 APISIX_DNS_RESOLVER 展开（compose 默认
-      # 127.0.0.11，与旧行为一致），k8s 侧同一模板展开成 CoreDNS 地址——避免两份 config 副本。
-      # 单文件绑定挂载 render 产物：render 就地写同一 inode（`cat tmp > 目标`），APISIX
-      # 才能看到 mtime 变化并 reload；原子替换（mv）会断开 bind 的 inode 绑定。
       # 注：此处**不能**用命名卷 + volume.subpath —— Docker 26.1.5 上把 volume subpath
       # 挂到镜像里已存在的目标文件（conf/config.yaml）会失败：
       #   open /var/lib/docker/tmp/safe-mountN: not a directory
@@ -126,12 +108,7 @@ services:
     networks:
       - lkm
 
-  # ── LKM Bot 社区机器人面板（AstrBot fork，profile=bot 可选组件）──
-  # 启用：docker compose --profile bot up -d --build
-  # 对外只经网关的**社群域子路径** /bot/：`/bot/api/*` 由网关剥前缀转发到这里（SSO、插件页面、
-  # WebSocket 与全部 v1 端点）；管理面板 UI 已随桌面端小程序发布，本服务只提供 API。
-  # **刻意不发布 6185**：管理员面不该多一个绕过网关的入口。
-  # 6199（OneBot v11 / NapCat WebSocket）同样不发布，接法见 docs/DEPLOYMENT.md「LKM Bot」一节。
+  # ── LKM Bot 社区机器人面板 ──
   lkmbot:
     profiles: ['bot']
     build:
@@ -195,12 +172,6 @@ services:
       - lkm
 
   # ── bot 代码沙箱（上游旧版 Shipyard Bay，profile=bot 可选）──
-  # ⚠️ 安全面：挂 docker.sock ≈ 把宿主机 root 交给容器；仅 profile=bot 启用，用完 down。
-  # ⚠️ 与 bot 默认 booter 不匹配：bot 默认 sandbox.booter=shipyard_neo，而本服务是**旧 Bay**。
-  #    要生效需在面板「配置 → 沙箱」把 booter 改成 shipyard 并填 endpoint http://shipyard:8156
-  #    + 这里的 ACCESS_TOKEN（见 docs/DEPLOYMENT.md）。
-  # ⚠️ SHIP_DATA_DIR 是**宿主机绝对路径**（bay 原样交给 Docker API 做 bind），默认取自
-  #    ${PWD}，故必须从仓库根执行 compose；换目录执行会指向错误位置。
   shipyard:
     profiles: ['bot']
     image: soulter/shipyard-bay:latest
@@ -228,9 +199,9 @@ services:
       - lkm
       - bot_sandbox
 
-  # OpenTelemetry Collector（M5 7.2.2，profile=otel）：默认不启，不影响主栈。
+  # OpenTelemetry Collector：默认不启。
   # 启用：LKM_OTEL_ENABLED=true 且 LKM_OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces
-  # 后 `docker compose --profile otel up -d`。内部指标 :8888/metrics 可查接收 span 数。
+  # 后 `docker compose --profile otel up -d`。
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.164.0-386
     profiles: ['otel']
@@ -245,11 +216,9 @@ services:
     networks:
       - lkm
 
-  # ClickHouse 分析库：默认不启，不影响主栈。
+  # ClickHouse 分析库
   # 承载 app_logs（vector 采集）+ event_failures/audit_logs（周期增量导出）。
-  # 启用：置 LKM_CLICKHOUSE_ENABLED=true + LKM_CLICKHOUSE_* 后
-  # `docker compose --profile clickhouse up -d`。DDL 由 deploy/clickhouse/init.sql
-  # 在数据卷首启时执行；表结构变更需重建卷（down -v）或手动 ALTER。
+  # 默认不启，启用后须在 .env 配置 CLICKHOUSE_USER / CLICKHOUSE_PASSWORD。
   clickhouse:
     image: clickhouse/clickhouse-server:26.10-alpine
     profiles: ['clickhouse']
@@ -275,16 +244,12 @@ services:
     networks:
       - lkm
 
-  # Vector 日志采集：读 Docker 容器日志 →
-  # 解析 core/logging.py 的 JSON → 写 lkm.app_logs。需挂 docker socket 与日志目录。
   vector:
     image: timberio/vector:0.61.0-alpine
     profiles: ['clickhouse']
     depends_on:
       clickhouse:
         condition: service_healthy
-    # 镜像自带 /etc/vector/vector.yaml（demo 配置），而 vector 的默认 config 查找顺序
-    # **yaml 先于 toml** —— 不显式 --config 会加载 demo 而非本挂载，静默采集假数据。
     command: ['--config', '/etc/vector/vector.toml']
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-lkm}
@@ -299,7 +264,7 @@ services:
       - lkm
 
   # Prometheus 指标抓取：只抓 backend 的 /metrics
-  # （auth 进程刻意不挂 /metrics，见部署文档「已知限制」）。默认不启。
+  # 默认不启。
   prometheus:
     image: prom/prometheus:v3.15.1
     profiles: ['monitoring']
@@ -317,11 +282,7 @@ services:
     networks:
       - lkm
 
-  # 告警配置渲染（M6 补）：alertmanager 不接受环境变量（只吃 --config.file），故由
-  # 一次性容器把 deploy/alertmanager/alertmanager.yml.tpl 展开成 rendered/alertmanager.yml。
-  # 与 apisix-render 同一套「模板 + 运行时展开」模式，但这里是**一次性**而非常驻：
-  # 配置只在启动时需要，且 Alertmanager 不自动重载——改地址后需
-  # `docker compose restart alertmanager`（见 docs/DEPLOYMENT.md「告警投递」）。
+  # 告警配置渲染：alertmanager 不接受环境变量（只吃 --config.file）。
   alertmanager-render:
     image: alpine:3.20
     profiles: ['monitoring']
@@ -339,9 +300,7 @@ services:
     networks:
       - lkm
 
-  # 告警投递（M6 补）：把 deploy/prometheus/rules 算出的告警真正送到人手上。
-  # 此前只有 rule_files，既没有 alerting 段也没有本服务 —— 告警只在 Prometheus UI
-  # 里可见，等于没人会知道（DBPoolExhausted / OutboxBacklogHigh 这类尤其致命）。
+  # 告警投递：把 deploy/prometheus/rules 算出的告警真正送到人手上。
   alertmanager:
     image: prom/alertmanager:v0.34.2
     profiles: ['monitoring']
@@ -438,11 +397,7 @@ services:
       - lkm
 
   postgres:
-    # TimescaleDB 版 PG16：outbox、积分流水及独立 auth 库审计表使用 hypertable
-    # （官方镜像已配 shared_preload_libraries=timescaledb，扩展由 deploy/initdb 与应用侧
-    # 两库初始化过程幂等补建）。prefect-postgres / infisical-db 仍是 postgres:16-alpine。
-    # 从 postgres:16-alpine **就地换镜像**不会改动既有数据卷的 schema：hypertable 的
-    # 主键必须含分区列 created_at，旧卷需重建（或手工迁移），见 docs/DEPLOYMENT.md。
+    # TimescaleDB：outbox、积分流水及独立 auth 库审计表使用 hypertable。
     image: timescale/timescaledb:latest-pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-lkm}
@@ -450,7 +405,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-lkm}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      # S5-A2 Step3：首启 initdb 补建独立 AUTH 库 lkm_auth(仅空数据卷首次执行)；只读挂载。
+      # 首启 initdb 补建独立 AUTH 库 lkm_auth(仅空数据卷首次执行)；只读挂载。
       - ./deploy/initdb:/docker-entrypoint-initdb.d:ro
     restart: ${LKM_RESTART_POLICY:-no}
     healthcheck:
@@ -515,10 +470,7 @@ services:
 
   # LiveKit 音视频（可选：`--profile call`）：聊天通话的媒体面。
   # 客户端直连 7880/ws（**不经 APISIX**：WebRTC UDP 无法走 HTTP 网关），公网部署需在
-  # 防火墙放行 7880/tcp、7881/tcp、7882/udp。启用前在 .env 配好
-  # LKM_LIVEKIT_API_KEY / LKM_LIVEKIT_API_SECRET（≥32 字符）与 LKM_LIVEKIT_PUBLIC_URL。
-  # 刻意用 `:-` 而非 `:?`：profile 服务用必填插值会让未启该 profile 的
-  # `docker compose config` 直接报错（与 meilisearch 同一处坑）。
+  # 防火墙放行 7880/tcp、7881/tcp、7882/udp。
   livekit:
     image: ${LKM_LIVEKIT_IMAGE:-livekit/livekit-server:latest}
     profiles: ['call']
@@ -536,12 +488,7 @@ services:
     networks:
       - lkm
 
-  # L2 缓存 / 跨进程锁 / 限流 / pub-sub 后端。默认 Redis 7；整套可换成 Dragonfly
-  # （RESP 兼容，应用零改动——唯一客户端是 LKM-service/app/core/redis.py 的 from_url）。
-  # 切换只动下面三个变量，Service 名与 redis://redis:6379/0 不变；见 .env.example
-  # 的 LKM_REDIS_* 与 docs/DEPLOYMENT.md「八·一、切换 L2 后端」。
-  # **不持久化**（默认 `--save "" --appendonly no`）：原先靠 AOF 兜底的租约/限流状态已改为
-  # 不依赖持久化，重启即空属预期。
+  # L2 缓存 / 跨进程锁 / 限流 / pub-sub 后端。默认 Redis 7；整套可换成 Dragonfly。
   redis:
     image: ${LKM_REDIS_IMAGE:-redis:7-alpine}
     command: ${LKM_REDIS_COMMAND:-redis-server --save "" --appendonly no}
@@ -549,9 +496,6 @@ services:
       - redis_data:/data
     restart: ${LKM_RESTART_POLICY:-no}
     healthcheck:
-      # 用 CMD-SHELL 而非 CMD 数组，是为了让探测命令本身也能随后端替换：Dragonfly
-      # 镜像未必自带 redis-cli，此时把 LKM_REDIS_PING 换成该镜像可用的等价探测
-      # （或恒真 `exit 0`）。默认值与原来的 `redis-cli ping` 逐字等价。
       test: ['CMD-SHELL', "${LKM_REDIS_PING:-redis-cli ping}"]
       interval: 10s
       timeout: 5s
@@ -560,15 +504,9 @@ services:
     networks:
       - lkm
 
-  # Apache Pulsar（可选备选总线）：`--profile pulsar` 启用，同时须设 LKM_MESSAGE_BUS=pulsar。
+  # Apache Pulsar：`--profile pulsar` 启用，同时须设 LKM_MESSAGE_BUS=pulsar。
   # 默认总线是下面的 rabbitmq；两套 broker 的服务名/环境变量并存，应用按 LKM_MESSAGE_BUS 选择。
   # standalone 自带 ZooKeeper + BookKeeper；broker 6650 / Admin REST 8080 仅内网。
-  #
-  # 无状态化（2026-09-17 根治，见路线图 §8 #32）：启动包装脚本每次清空数据目录 + broker 就绪后
-  # 幂等重建租户/namespace。理由与代价（重启会丢「已发布未消费」窗口）写在
-  # deploy/pulsar/entrypoint.sh 顶部——一句话：standalone 的 bookie 地址每次进程启动都变
-  # （随机端口 + 容器 IP 变化），旧 ledger 必然不可读 → broker 崩溃循环 → 依赖它的 backend 与
-  # 9 个 worker 全卡 Created（本机已复发三次，三条「钉住地址」的路实测均无效）。
   pulsar:
     profiles: ['pulsar']
     image: apachepulsar/pulsar:5.0.1
@@ -583,9 +521,7 @@ services:
       - '6650'
       - '8080'
     healthcheck:
-      # healthy = broker 就绪 **且** 初始化已完成（namespace 存在）。依赖方（backend/auth/worker）
-      # 因此无需再等一次性 init 服务，也不会在 namespace 建好前抢跑订阅。
-      # 注：`pulsar-admin` 是 JVM 客户端，单次调用实测 ~12s（本机负载下），故 timeout 必须放宽到
+      # 注：`pulsar-admin` 是 JVM 客户端，单次调用实测 ~12s（8h16g服务器），故 timeout 必须放宽到
       # 25s、interval 30s；且 `namespaces list <tenant>` 输出带租户前缀（`lkm/biz`），grep 须带前缀。
       test:
         - 'CMD-SHELL'
@@ -680,10 +616,7 @@ services:
     networks:
       - lkm
 
-  # 一次性初始化：MinIO **不会**自动建桶，后端代码也没有建桶逻辑。缺桶时文件上传与头像
-  # 全部 404，此前只能靠人工 `mc mb`（DEPLOYMENT.md 把它写成了「必做」FAQ，说明真踩过）。
-  # 幂等：桶已存在则 `--ignore-existing` 直接放过；退出码 0 表示初始化完成。
-  # `restart: 'no'` 是刻意的——它是 job，不是常驻服务。
+  # 一次性初始化：MinIO **不会**自动建桶，后端代码也没有建桶逻辑。
   minio-init:
     image: minio/mc:latest
     depends_on:
@@ -715,16 +648,6 @@ services:
       CLAMD_CONF_AlertExceedsMax: 'yes'
     volumes:
       - clamav_data:/var/lib/clamav
-    # 健康探针是**观测用**，不是启动闸门（依赖条件见 backend/worker-notify 的 depends_on）。
-    # 它必须显式声明：没有 healthcheck 的服务不能被 `service_healthy` 依赖，而 Compose v2 对
-    # 这种依赖在**装配期**直接失败（dependency failed to start: ... has no healthcheck
-    # configured），表现为整栈起不来、报错与「扫描不可用」的业务症状毫无关联。
-    # 但反过来也成立：`clamav/clamav:stable` 是浮动 tag，探针路径在仓库内无法锁定，所以
-    # 不拿它当启动闸门——否则「整栈能不能起」就押在一条外部镜像内的路径上。
-    # 探针两段回退：官方镜像的 clamdcheck.sh（PING/PONG），缺失时退到 clamdscan --ping。
-    # 两者都不存在 → 容器长期 unhealthy，只影响监控读数，不影响启动；扫描未就绪由应用层
-    # fail-closed 兜底（上传返回 FileErr.SCAN_UNAVAILABLE，绝不静默跳过扫描）。
-    # 目标机 `docker compose ps clamav` 见过 healthy 后，可把依赖条件收紧为 service_healthy。
     healthcheck:
       test: ['CMD-SHELL', 'clamdcheck.sh || clamdscan --ping 1']
       interval: 30s
@@ -740,6 +663,8 @@ services:
     build:
       context: ./LKM-service
       dockerfile: Dockerfile
+      additional_contexts:
+        lkm_auth: ./LKM-auth
     image: lkm-service:latest
     depends_on:
       postgres:
@@ -749,19 +674,11 @@ services:
       minio:
         condition: service_healthy
       clamav:
-        # 刻意用 service_started：Compose v2 对「依赖一个没有 healthcheck 的服务」在装配期
-        # 直接失败，而 clamav 的探针路径（镜像内 clamdcheck.sh / clamdscan）无法在本仓库锁定
-        # ——拿它当启动闸门，等于让「整栈起不起得来」取决于浮动 tag 镜像里某个文件是否存在。
-        # 扫描未就绪由应用层 fail-closed 兜底（上传返回 FileErr.SCAN_UNAVAILABLE，而不是
-        # 静默跳过扫描），所以这里不必等健康，只需等容器进程起来。
-        # 目标机确认 `docker compose ps clamav` 为 healthy 后，可收紧为 service_healthy。
         condition: service_started
     environment:
       LKM_ENV: production
       # 公网 Host 白名单：生产必填（缺则进程装配期 fail-fast）。内网服务名/回环
-      # 必须列入，否则容器 healthcheck 直连 127.0.0.1 会被 TrustedHost 判 400 → 长期 unhealthy。
-      # CORS 不在此下发：生产不挂应用层 CORS，唯一权威是 APISIX 的 cors 插件
-      # （deploy/apisix/apisix.yaml），来源白名单在 render.sh 里由域名变量展开。
+      # 必须列入，否则容器 healthcheck 直连 127.0.0.1 会被 TrustedHost 判 400 。
       LKM_ALLOWED_HOSTS: ${LKM_ALLOWED_HOSTS:-backend,auth,localhost,127.0.0.1}
       # 单文件上传上限：与网关 APISIX 的 max_body_size 同源（apisix-render 读同一个 env）
       LKM_MAX_UPLOAD_BYTES: ${LKM_MAX_UPLOAD_BYTES:-104857600}
@@ -769,9 +686,7 @@ services:
       LKM_FILES_SENSITIVE_TERMS: ${LKM_FILES_SENSITIVE_TERMS:-}
       LKM_FILES_BACKUP_DIR: /backup/files
       LKM_FILES_ARCHIVE_DIR: /archive/files
-      # schema 权威开关：默认 false → ORM `create_all` + 加性补列（新库零维护）。
-      # 置 true → 启动期 `alembic upgrade head`（既有库必须先 `alembic stamp head`，
-      # 否则会重复建表）。两条通道的一致性由 CI 的 `scripts/check_schema_drift.py` 守护。
+      # schema 开关：默认 false → ORM `create_all` + 加性补列。
       LKM_USE_ALEMBIC: ${LKM_USE_ALEMBIC:-false}
       LKM_DB_HOST: postgres
       LKM_DB_PORT: 5432
@@ -782,16 +697,10 @@ services:
       LKM_MESSAGE_BUS: ${LKM_MESSAGE_BUS:-rabbitmq}
       LKM_RABBITMQ_URL: ${LKM_RABBITMQ_URL:?须设置 LKM_RABBITMQ_URL（amqp://用户:密码@rabbitmq:5672/，密码需 URL 编码）}
       LKM_PULSAR_URL: pulsar://pulsar:6650
-      # lag 上报（M4）：API 进程周期拉 Admin REST 统计订阅 msgBacklog → Prometheus
+      # lag 上报：API 进程周期拉 Admin REST 统计订阅 msgBacklog → Prometheus
       LKM_PULSAR_ADMIN_URL: http://pulsar:8080
-      # AUTH 内部读写缝：S5 拆库后 users/profiles 只在 auth 独立库，业务库无 users 表。
-      # 未配齐（URL/token）→ seam 关闭，snapshot 回落业务库直查 users 会 UndefinedTable，
-      # 身份展示读 + 考试解锁/项目升权写全线报错。故生产必须成对配置。
       LKM_AUTH_HTTP_URL: ${LKM_AUTH_HTTP_URL:-http://auth:${LKM_AUTH_PORT:-8001}}
       LKM_AUTH_HTTP_TOKEN: ${LKM_AUTH_HTTP_TOKEN:?生产需设置 LKM_AUTH_HTTP_TOKEN}
-      # admin 读取面（/admin/users、/admin/stats）在 backend 内开 auth 库**只读**会话
-      # （core.ports.audit.new_auth_session + auth.snapshot）；HTTP 缝只提供按 id 的批量读，
-      # 列表/聚合必须直连 auth authoritative。缺这组变量时后台用户列表/统计连不上 auth 库。
       LKM_AUTH_DB_HOST: postgres
       LKM_AUTH_DB_PORT: 5432
       LKM_AUTH_DB_NAME: ${LKM_AUTH_DB:-lkm_auth}
@@ -853,12 +762,6 @@ services:
       LKM_JWT_PUBLIC_KEY_FILE: ${LKM_JWT_PUBLIC_KEY_FILE:?须先跑 deploy/jwt/gen-keys.sh 生成密钥}
       LKM_GITHUB_CLIENT_ID: ${LKM_GITHUB_CLIENT_ID:-}
       LKM_GITHUB_CLIENT_SECRET: ${LKM_GITHUB_CLIENT_SECRET:-}
-      # 站点自身身份（换域名时改 `.env` 的这一组，**不要**改本文件）：
-      # 与 auth 容器同键同默认值，两者必须同时生效——WebAuthn 的 RP ID 必须是页面 origin 的
-      # 可注册域后缀，页面在域名而这里是 IP 时浏览器直接拒绝注册/登录；OAuth 回跳与前端回调
-      # 指向旧地址则静默失效（表现为「点了没反应」，日志里未必有错误）。
-      # 曾为字面量硬编码，`cp .env.example .env` 后换域名不生效；契约测试
-      # tests/deploy/test_site_identity_config.py 禁止再写回字面量。
       LKM_RP_ID: ${LKM_RP_ID:-localhost}
       LKM_ORIGIN: ${LKM_ORIGIN:-http://localhost}
       LKM_GITHUB_REDIRECT_URI: ${LKM_GITHUB_REDIRECT_URI:-http://localhost/api/v1/auth/oauth/github/callback}
@@ -876,7 +779,7 @@ services:
       LKM_INFISICAL_SECRET_PATH: ${LKM_INFISICAL_SECRET_PATH:-/}
       LKM_INFISICAL_CLIENT_ID: ${LKM_INFISICAL_CLIENT_ID:-}
       LKM_INFISICAL_CLIENT_SECRET: ${LKM_INFISICAL_CLIENT_SECRET:-}
-      # 零明文（B6b）：指向**容器内**的挂载文件路径（用 compose `secrets:` 或 bind mount），
+      # 零明文：指向**容器内**的挂载文件路径（用 compose `secrets:` 或 bind mount），
       # 优先级高于上面两个 env；留空则回落 env（默认行为不变）。
       LKM_INFISICAL_CLIENT_ID_FILE: ${LKM_INFISICAL_CLIENT_ID_FILE:-}
       LKM_INFISICAL_CLIENT_SECRET_FILE: ${LKM_INFISICAL_CLIENT_SECRET_FILE:-}
@@ -1455,7 +1358,7 @@ services:
       LKM_AUTH_DB_NAME: ${LKM_AUTH_DB:-lkm_auth}
       LKM_AUTH_DB_USER: ${POSTGRES_USER:-lkm}
       LKM_AUTH_DB_PASSWORD: ${POSTGRES_PASSWORD:?生产需设置 POSTGRES_PASSWORD}
-      # ClickHouse 分析管道（M5 7.2.6）：flow 在 worker 内执行导出，需连 CH（默认关则 no-op）
+      # ClickHouse 分析管道：flow 在 worker 内执行导出，需连 CH（默认关则 no-op）
       LKM_CLICKHOUSE_ENABLED: ${LKM_CLICKHOUSE_ENABLED:-false}
       LKM_CLICKHOUSE_URL: ${LKM_CLICKHOUSE_URL:-http://clickhouse:8123}
       LKM_CLICKHOUSE_DATABASE: ${LKM_CLICKHOUSE_DATABASE:-lkm}
@@ -1470,8 +1373,7 @@ services:
     networks:
       - lkm
 
-  # ══════════════════════════════════════════════════════════════════════════
-  # SigNoz 自托管（批 6，profile=signoz）：APM/链路追踪后端。**默认不启**。
+  # SigNoz 自托管。**默认不启**。
   #
   # 与下面两个 profile 刻意隔离，互不共用实例：
   #   - `profile: clickhouse` 的 `clickhouse` 是**日志/审计分析库**（app_logs 等）；
@@ -1488,7 +1390,7 @@ services:
   #
   # 配置来源：SigNoz 官方 **v0.128.0** 的 deploy/{docker,common}（vendor 到 deploy/signoz/，
   # 保持单一来源、不手改；升级即整目录替换）。注意上游 main 已改用 Foundry 安装，
-  # 故这里**钉死 tag**而不是跟 main（路线图 §8 有登记）。
+  # 故这里**钉死 tag**而不是跟 main。
   signoz-init-clickhouse:
     image: clickhouse/clickhouse-server:26.10.3.7
     profiles: ['signoz']
@@ -1579,7 +1481,6 @@ services:
       signoz:
         # 官方配置里主机名写死 `clickhouse`（otel-collector-config.yaml 的 DSN、
         # cluster.xml 的 distributed DDL 目标），故在本专用网络上打该别名。
-        # 与日志分析用的 `clickhouse` 服务不冲突：它在 lkm 网络，两网互不可见。
         aliases:
           - clickhouse
 
@@ -1702,10 +1603,7 @@ volumes:
 networks:
   lkm:
     driver: bridge
-  # bot 代码沙箱专用网络（profile=bot）。显式 name：shipyard 的 DOCKER_NETWORK 环境变量按
-  # **字面网络名**让 Docker API 把沙箱容器接进来，compose 默认的 `<项目>_<键>` 前缀名对不上。
-  # 独立于 lkm 是本网络存在的唯一理由：沙箱里跑的是模型生成的代码，不能让它够到
-  # postgres/redis/minio。
+  # bot 代码沙箱专用网络（profile=bot）。
   bot_sandbox:
     name: lkm-bot-sandbox
     driver: bridge

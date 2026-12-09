@@ -21,7 +21,7 @@
 
 ## 一、仓库结构与文档约定
 
-LKM 由三个 Git 子模块组成；根仓库维护编排、部署资产、开发脚本与跨项目文档：
+LKM 由三个 Git 子模块与一个独立仓组成；根仓库维护编排、部署资产、开发脚本与跨项目文档：
 
 ```
 LKM-Website/                  # 根仓库(编排入口,含 docker-compose.yml / dev 脚本 / 文档)
@@ -33,9 +33,13 @@ LKM-Website/                  # 根仓库(编排入口,含 docker-compose.yml / 
 ├── LKM-desktop/              # Flutter 桌面客户端与 Vue/WebF 内置小程序
 ├── LKM-service/              # 后端(FastAPI,REST /api/v1 + GraphQL)
 ├── LKM-bot/                  # 机器人(bot)
+
+LKM-auth/                     # 独立仓(位于根仓库内)：core/ + auth/ 源码与 auth 迁移链
 ```
 
 > 子项目彼此独立,各自有 `.git`。根仓库只放编排、部署资产与跨项目文档。
+> `LKM-auth` 是独立仓而非根仓库子模块；`LKM-service` 通过 `PYTHONPATH` 消费它
+> （CI 检出到 `LKM-service/LKM-auth`，本地置于根仓内 `LKM-auth/`，相对 `LKM-service` 为 `../LKM-auth`）。
 > 提交时必须进入对应仓库检查状态，不要假设根仓库的 `git status` 能显示子项目内部改动。
 
 ---
@@ -140,7 +144,7 @@ flutter run --dart-define=LKM_SERVER_URL=http://127.0.0.1:8002
 | 根仓库 | 文档链接 | `python3 scripts/check_doc_links.py` |
 | 根仓库 | 子模块指针 | `python3 scripts/check_submodule_pointers.py`（指针可达 + 子仓 CI 结论） |
 | 根仓库 | compose 插值 | `docker compose config --quiet`（先按 `.env.example` 导出必填变量） |
-| LKM-service | lint / 格式 / 边界 / 类型 | `uv run ruff check app auth core boot tests scripts`、`uv run ruff format --check app auth core boot tests scripts`、`uv run lint-imports`、`uv run ty check app auth core boot scripts` |
+| LKM-service + LKM-auth | lint / 边界 / 类型 / 迁移链 | `uv run ruff check --config pyproject.toml app boot tests scripts ../LKM-auth/core ../LKM-auth/auth`、`PYTHONPATH=../LKM-auth uv run lint-imports`、`uv run ty check --extra-search-path ../LKM-auth app boot scripts ../LKM-auth/core ../LKM-auth/auth`、`uv run python scripts/check_migrations.py`（自动定位 LKM-auth） |
 | LKM-service | 测试 | `uv run pytest -q`（需要 PostgreSQL） |
 | LKM-desktop | 静态检查 / 测试 | `flutter analyze`、`flutter test`；WebF 改动再跑 `webf/package.json` 对应检查 |
 | LKM-bot | 类型 / 格式 / 测试 | `uv run ty check .`、`uv run ruff format --check .`、`uv run pytest` |

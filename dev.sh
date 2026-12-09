@@ -16,7 +16,11 @@ set -euo pipefail
 # 脚本所在目录（根目录）与各子项目路径
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$ROOT_DIR/LKM-service"
+AUTH_DIR="$ROOT_DIR/LKM-auth"
 DESKTOP_DIR="$ROOT_DIR/LKM-desktop"
+
+# core/auth 已拆到独立仓 LKM-auth：按 sibling 布局把源码树注入 import 路径。
+export PYTHONPATH="$AUTH_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
 # 默认端口（都可覆盖：与既有服务撞端口时按需换）
 BACKEND_PORT="${BACKEND_PORT:-8000}"

@@ -29,7 +29,8 @@ metadata:
     app.kubernetes.io/component: app
     app.kubernetes.io/part-of: lkm
 spec:
-  # 固定 1：backend 在 lifespan 里跑 `alembic upgrade head`（含 auth 库），多副本会并发迁移。
+  # 固定 1：backend 在 lifespan 里跑业务库 `alembic upgrade head`（auth 库由 auth 进程自持），
+  # 多副本会并发迁移。
   # 需要横向扩展时先抽成独立的 migrate Job 再把副本放开，见 README「已知限制」。
   replicas: 1
   strategy:

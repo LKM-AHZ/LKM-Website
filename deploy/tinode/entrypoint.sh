@@ -3,7 +3,7 @@
 #
 # 为什么不直接用官方 entrypoint 的 config.template：它的 auth_config 没有 REST
 # 认证段，而 LKM 的账号真身在 auth 库，必须让 Tinode 回调
-# /api/v1/auth/internal/tinode/*（见 LKM-service/auth/router_internal_tinode.py）。
+# /api/v1/auth/internal/tinode/*（见 LKM-auth/auth/router_internal_tinode.py）。
 # 官方 entrypoint 的配置模板循环与本脚本同构（读取一行、替换 $NAME、写临时文件）。
 #
 # 运行目录就是镜像内 tinode/ 二进制所在目录（官方 entrypoint 同样用 ./tinode）。

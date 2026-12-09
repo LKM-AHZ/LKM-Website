@@ -7,3 +7,6 @@
 [submodule "LKM-desktop"]
 	path = LKM-desktop
 	url = https://github.com/LKM-AHZ/LKM-desktop.git
+[submodule "LKM-auth"]
+	path = LKM-auth
+	url = https://github.com/LKM-AHZ/LKM-auth.git

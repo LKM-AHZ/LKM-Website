@@ -5,10 +5,12 @@
 This root repository owns local orchestration, `docker-compose.yml`, deployment assets in `deploy/`, and cross-project documentation. The application directories are independent Git submodules:
 
 - `LKM-desktop/`: Flutter desktop client; application code in `lib/`, tests in `test/`, and embedded mini apps in `webf/`.
-- `LKM-service/`: FastAPI backend; business modules in `app/`, authentication in `auth/`, shared code in `core/`, migrations in `alembic/` and `alembic_auth/`, and tests in `tests/`.
+- `LKM-service/`: FastAPI backend; business modules in `app/`, assemble root in `boot/`, business migrations in `alembic/`, and tests in `tests/`.
 - `LKM-bot/`: Python bot in `bot/` and tests in `tests/`; the admin panel UI lives in `LKM-desktop/webf/bot-panel/`.
 
-Make code changes and commits in the owning submodule. Check its own `AGENTS.md` when present; update the root submodule pointer separately.
+`core/` and `auth/` live in the separate `LKM-auth` repository (not a root submodule), together with the `alembic/` chain. `LKM-service` consumes it through `PYTHONPATH` (CI checks it out at `LKM-service/LKM-auth`; locally keep it at `LKM-Website/LKM-auth`, i.e. `../LKM-auth` from `LKM-service`).
+
+Make code changes and commits in the owning submodule/repository. Check its own `AGENTS.md` when present; update the root submodule pointer separately.
 
 ## Build, Test, and Development Commands
 
@@ -17,7 +19,7 @@ Run `git submodule update --init --recursive` after cloning. From the root, `./d
 Run checks from the relevant submodule:
 
 - Desktop: `flutter analyze && flutter test`; run the `webf/` package checks when changing mini apps.
-- Backend: `uv run pytest && uv run ty check app auth core boot scripts && uv run ruff check && uv run python scripts/check_raw_sql.py`.
+- Backend (from `LKM-service`, with `LKM-auth` at `../LKM-auth`): `uv run pytest && uv run ty check --extra-search-path ../LKM-auth app boot scripts ../LKM-auth/core ../LKM-auth/auth && PYTHONPATH=../LKM-auth uv run lint-imports && uv run ruff check --config pyproject.toml app boot scripts ../LKM-auth/core ../LKM-auth/auth && uv run python scripts/check_raw_sql.py && uv run python scripts/check_migrations.py`.
 - Bot: `python -m pytest`.
 - Root contracts/docs: `cd LKM-service && uv run pytest tests/deploy -q`, `python3 scripts/check_doc_links.py`, `python3 scripts/check_submodule_pointers.py`.
 
@@ -27,7 +29,7 @@ Use four spaces and `snake_case` for Python; backend Ruff uses an 88-character l
 
 ## Commit & Pull Request Guidelines
 
-Recent root commits use short Chinese change summaries, without an enforced prefix. Use a specific subject that names the change. Commit submodule work in that repository first, then commit its updated pointer in the root. A pull request should explain the change, list checks run and results, link an issue when applicable, and call out migrations or configuration changes. Include screenshots for visible UI changes.
+Recent root commits use short Chinese change summaries, without an enforced prefix. Use a specific subject that names the change. Commit each repository's work in that repository first, then commit its updated pointer in the root. `LKM-auth` is not a root pointer: its commits stay in its own repository. A pull request should explain the change, list checks run and results, link an issue when applicable, and call out migrations or configuration changes. Include screenshots for visible UI changes.
 
 ## Security & Configuration
 

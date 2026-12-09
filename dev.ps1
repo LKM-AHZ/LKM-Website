@@ -32,8 +32,12 @@ try {
 $RootDir    = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($RootDir)) { $RootDir = (Get-Location).Path }
 $BackDir    = Join-Path $RootDir "LKM-service"
+$AuthDir    = Join-Path $RootDir "LKM-auth"
 $DeskDir    = Join-Path $RootDir "LKM-desktop"
 $ScriptsDir = Join-Path $RootDir "scripts"
+
+# core/auth 已拆到独立仓 LKM-auth：按 sibling 布局把源码树注入 import 路径。
+$env:PYTHONPATH = $AuthDir + $(if ($env:PYTHONPATH) { [IO.Path]::PathSeparator + $env:PYTHONPATH } else { "" })
 
 function Write-Log {
     # 用 [Console] 直接写终端, 即使被管道/重定向捕获也可见(Write-Host 不会进管道)。
