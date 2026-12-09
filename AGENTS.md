@@ -8,7 +8,7 @@ This root repository owns local orchestration, `docker-compose.yml`, deployment 
 - `LKM-service/`: FastAPI backend; business modules in `app/`, assemble root in `boot/`, business migrations in `alembic/`, and tests in `tests/`.
 - `LKM-bot/`: Python bot in `bot/` and tests in `tests/`; the admin panel UI lives in `LKM-desktop/webf/bot-panel/`.
 
-`core/` and `auth/` live in the separate `LKM-auth` repository (not a root submodule), together with the `alembic/` chain. `LKM-service` consumes it through `PYTHONPATH` (CI checks it out at `LKM-service/LKM-auth`; locally keep it at `LKM-Website/LKM-auth`, i.e. `../LKM-auth` from `LKM-service`).
+`core/` and `auth/` live in the separate `LKM-auth` repository (a root submodule), together with the `alembic/` chain. `LKM-service` consumes it through `PYTHONPATH` (CI checks it out at `LKM-service/LKM-auth`; locally keep it at `LKM-Website/LKM-auth`, i.e. `../LKM-auth` from `LKM-service`).
 
 Make code changes and commits in the owning submodule/repository. Check its own `AGENTS.md` when present; update the root submodule pointer separately.
 
@@ -29,7 +29,7 @@ Use four spaces and `snake_case` for Python; backend Ruff uses an 88-character l
 
 ## Commit & Pull Request Guidelines
 
-Recent root commits use short Chinese change summaries, without an enforced prefix. Use a specific subject that names the change. Commit each repository's work in that repository first, then commit its updated pointer in the root. `LKM-auth` is not a root pointer: its commits stay in its own repository. A pull request should explain the change, list checks run and results, link an issue when applicable, and call out migrations or configuration changes. Include screenshots for visible UI changes.
+Recent root commits use short Chinese change summaries, without an enforced prefix. Use a specific subject that names the change. Commit each repository's work in that repository first, then commit its updated pointer in the root. `LKM-auth` is also a root submodule pointer. A pull request should explain the change, list checks run and results, link an issue when applicable, and call out migrations or configuration changes. Include screenshots for visible UI changes.
 
 ## Security & Configuration
 

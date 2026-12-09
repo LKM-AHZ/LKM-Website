@@ -29,6 +29,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -132,8 +133,9 @@ def _request(path: str, token: str | None) -> tuple[int, dict[str, object] | Non
             return response.status, json.loads(response.read().decode())
     except urllib.error.HTTPError as exc:
         return exc.code, None
-    except (urllib.error.URLError, TimeoutError):
-        # 网络/限流：交给上层告警，不当作「子模块有问题」
+    except (urllib.error.URLError, TimeoutError, http.client.HTTPException):
+        # 网络/限流/传输截断（大响应被代理切断时是 IncompleteRead）：
+        # 交给上层告警，不当作「子模块有问题」
         return 0, None
 
 

@@ -21,7 +21,7 @@
 
 ## 一、仓库结构与文档约定
 
-LKM 由三个 Git 子模块与一个独立仓组成；根仓库维护编排、部署资产、开发脚本与跨项目文档：
+LKM 由四个 Git 子模块组成；根仓库维护编排、部署资产、开发脚本与跨项目文档：
 
 ```
 LKM-Website/                  # 根仓库(编排入口,含 docker-compose.yml / dev 脚本 / 文档)
@@ -33,12 +33,11 @@ LKM-Website/                  # 根仓库(编排入口,含 docker-compose.yml / 
 ├── LKM-desktop/              # Flutter 桌面客户端与 Vue/WebF 内置小程序
 ├── LKM-service/              # 后端(FastAPI,REST /api/v1 + GraphQL)
 ├── LKM-bot/                  # 机器人(bot)
-
-LKM-auth/                     # 独立仓(位于根仓库内)：core/ + auth/ 源码与 auth 迁移链
+└── LKM-auth/                 # 认证独立仓：core/ + auth/ 源码与 auth 迁移链
 ```
 
 > 子项目彼此独立,各自有 `.git`。根仓库只放编排、部署资产与跨项目文档。
-> `LKM-auth` 是独立仓而非根仓库子模块；`LKM-service` 通过 `PYTHONPATH` 消费它
+> `LKM-auth` 也是根仓库子模块；`LKM-service` 通过 `PYTHONPATH` 消费它
 > （CI 检出到 `LKM-service/LKM-auth`，本地置于根仓内 `LKM-auth/`，相对 `LKM-service` 为 `../LKM-auth`）。
 > 提交时必须进入对应仓库检查状态，不要假设根仓库的 `git status` 能显示子项目内部改动。
 
