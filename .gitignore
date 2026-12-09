@@ -1,4 +1,5 @@
 .claude
+.codex
 .workbuddy
 .env
 .env.*
@@ -28,3 +29,7 @@ deploy/alertmanager/rendered/
 
 # 运维备份产物
 backups/
+
+# 第三方 mock 产物：下载的 WireMock、Prism 生成的 spec、录制的真实响应
+/tools/mock/.cache/
+/tools/mock/recordings/
