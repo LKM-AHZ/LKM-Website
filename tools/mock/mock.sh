@@ -6,9 +6,13 @@
 #   ./tools/mock/mock.sh record          # WireMock reverse-proxies the real backend
 #   ./tools/mock/mock.sh replay          # WireMock replays the recording offline
 #
-# prism also absorbs anything recorded by `record` as response examples, so
-# untyped compat endpoints — and endpoints the contract omits entirely — serve
-# the recorded real data instead of `{}` / 404.
+# prism keeps serving http://127.0.0.1:4010. A small front server answers
+# POST /graphql/v1 by executing the query against the real backend schema with
+# mock resolvers (Prism alone would answer `null`), and proxies everything else
+# to Prism on the next port (4011). Invalid queries fail validation instead of
+# silently succeeding. prism also absorbs anything recorded by `record` as
+# response examples, so untyped compat endpoints — and endpoints the contract
+# omits entirely — serve the recorded real data instead of `{}` / 404.
 #
 # prism/replay: the desktop runs with
 #
@@ -65,17 +69,39 @@ run_prism() {
     rm -f "$CACHE/examples.json"
   fi
   node "$ROOT/tools/mock/patch-spec.mjs" "$SPEC" "$GEN" "$CACHE/examples.json"
-  echo "Prism: http://127.0.0.1:$PRISM_PORT (spec: $GEN)"
+
+  # The real GraphQL schema is built by the backend code, so dump it from the
+  # LKM-service venv instead of keeping a drifting copy in git.
+  local service_py="$ROOT/LKM-service/.venv/bin/python"
+  local gql_schema="$CACHE/graphql.mock.graphql"
+  if [[ ! -x "$service_py" ]]; then
+    echo "Need $service_py to dump the GraphQL schema — set up LKM-service first." >&2
+    exit 1
+  fi
+  ( cd "$ROOT/LKM-service" && PYTHONPATH="$ROOT/LKM-auth" "$service_py" -c \
+    'from app.api.graphql import build_schema; print(build_schema().as_str())' ) \
+    > "$gql_schema"
+
+  local prism_internal=$((PRISM_PORT + 1))
+  echo "Mock front: http://127.0.0.1:$PRISM_PORT (GraphQL mocked, REST -> Prism :$prism_internal)"
   # Prism watches its working directory with chokidar. Starting it from the
   # two-file cache directory keeps that watch tiny; from the repo root it tries
   # to watch the whole tree and dies with ENOSPC on machines with a low inotify
   # limit.
-  cd "$CACHE"
   # --errors: a request/response that violates the contract is answered with an
   # error instead of a silently mocked success, so undeclared request bodies
   # and missing fields surface during development instead of being papered over.
-  exec npx -y @stoplight/prism-cli@5.16.0 mock openapi.mock.json \
-    --host 127.0.0.1 --port "$PRISM_PORT" --errors
+  ( cd "$CACHE" && exec npx -y @stoplight/prism-cli@5.16.0 mock openapi.mock.json \
+      --host 127.0.0.1 --port "$prism_internal" --errors ) &
+  local prism_pid=$!
+  trap 'kill '"$prism_pid"' 2>/dev/null' EXIT INT TERM
+  for _ in $(seq 1 80); do
+    curl -s -o /dev/null "http://127.0.0.1:$prism_internal/" && break
+    sleep 0.25
+  done
+  "$service_py" "$ROOT/tools/mock/graphql_mock.py" \
+    --port "$PRISM_PORT" --upstream "http://127.0.0.1:$prism_internal" \
+    --schema "$gql_schema"
 }
 
 run_record() {
