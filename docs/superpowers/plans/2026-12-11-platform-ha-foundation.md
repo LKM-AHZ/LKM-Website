@@ -289,12 +289,20 @@ kill master Pod → Sentinel 提升 replica → 控制器更新 Endpoints；应�
 
 ### Task 13: 应用多副本与 HPA/KEDA
 
+**2026-12-11 进度**：发布入口和扩缩清单已实现。三套 overlay 已在开发过程中渲染过，
+最后调整了 KEDA 跨命名空间连接和发布脚本，待复测。尚未在真实集群执行发布和故障演练。
+操作步骤见 [Kubernetes 部署说明](../../../deploy/k8s/README.md)。
+
 **Files:**
 - Modify: `deploy/k8s/base/app/backend.yaml`
 - Modify: `deploy/k8s/base/app/auth.yaml`
 - Modify: `deploy/k8s/base/app/workers.yaml`
 - Create: `deploy/k8s/base/app/scaling.yaml`（PDB/HPA/ScaledObject）
 - Create: `deploy/k8s/base/app/migrate-jobs.yaml`（`migrate-biz`、`migrate-auth`）
+- Create: `deploy/k8s/release.py`（顺序发布、并发互斥、失败中止）
+- Modify: `deploy/k8s/overlays/kind/setup.sh`（复用发布入口）
+- Move: `deploy/k8s/overlays/rabbitmq/keda-scaledobject.yaml`（仅 RabbitMQ 启用）
+- Test: `tests/test_k8s_release.py`
 
 **Interfaces:**
 - backend 3 副本 RollingUpdate（`maxUnavailable: 0`）；auth 3；每个 worker 2；
@@ -302,17 +310,25 @@ kill master Pod → Sentinel 提升 replica → 控制器更新 Endpoints；应�
 - backend HPA 3→10，auth 2→6；worker 用 KEDA RabbitMQ lag 扩。
 - `LKM_MIGRATE_ON_START=false`，迁移由 Job 执行。
 
-- [ ] **Step 1: 改清单**：Job 顺序 auth → biz，两者成功后才滚动 app。
-- [ ] **Step 2: 渲染验证**
+- [x] **Step 1: 改清单**：通过 `release.py` 先执行 auth 再执行 biz，两者成功后才滚动 app。
+  10 组 worker 各有独立 PDB 和调度分散规则，9 组队列消费者按 12 个订阅扩缩，outbox 固定 2 副本。
+- [ ] **Step 2: 渲染验证**：用已安装 pytest 和 PyYAML 的 Python 在根目录执行
+  `python -m pytest tests/test_k8s_release.py -q`，覆盖 kind、prod 和 rabbitmq。
 - [ ] **Step 3: 演练**：`kubectl delete pod` 任一副本，客户端只有单请求失败或重试成功；滚动发布无 5xx；Job 未完成时 app 不接流量。
 
 ### Task 14: 共享存储与 git 仓库锁
+
+**2026-12-11 进度**：已补齐系列创建、删除、push 和对账清理之间的仓库锁。
+复用已有的生产 RWX 卷和 auth S3 配置，为挂载共享目录的 Pod 增加组权限。
+新增用例尚未运行，共享存储及 Redis 切主时的行为待集群演练。
 
 **Files:**
 - Modify: `deploy/k8s/base/app/backend.yaml`（PVC `ReadWriteMany`）
 - Create: `LKM-service/app/modules/blog/locks.py`
 - Modify: `LKM-service/app/modules/blog/git_http.py`
 - Modify: `LKM-service/app/modules/blog/tasks.py`
+- Modify: `LKM-service/app/modules/blog/service.py`、`repository.py`、`git_svc.py`
+- Modify: `deploy/k8s/base/kustomization.yaml`（共享卷组权限）
 - Modify: `deploy/k8s/base/app-config.yaml` / auth（`LKM_STORAGE_BACKEND=s3`）
 - Test: `LKM-service/tests/test_blog_repo_lock.py`
 
@@ -321,7 +337,9 @@ kill master Pod → Sentinel 提升 replica → 控制器更新 Endpoints；应�
   token 释放；git HTTP 与后台任务的所有写操作包在该锁内。
 - auth 头像改 S3，不落本地盘。
 
-- [ ] **Step 1: 写并发测试**：两个协程同时进入锁，第二个等待；锁释放后可进入。
+- [x] **Step 1: 写并发测试**：同仓互斥、不同仓并行、等待超时、续约丢失、取消和清理竞态。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现锁并接入写路径**
-- [ ] **Step 4: 运行通过；渲染清单验证 RWX + S3 环境变量**
+- [x] **Step 3: 实现锁并接入写路径**：验密后入锁，锁内判定属主。清理前重新读取隔离记录和系列，跳过忙碌仓库。
+- [ ] **Step 4: 运行通过；渲染清单验证 RWX + S3 环境变量**。覆盖 service 的
+  `test_blog_repo_lock.py`、`test_blog.py`、`test_blog_git_http.py`、`test_blog_reconcile.py`
+  及根仓库的 `tests/test_k8s_release.py`。

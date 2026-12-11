@@ -1,5 +1,5 @@
-# 9 个常驻消费者 worker：与 backend/auth 同镜像，仅 entrypoint 不同。
-# 每个进程常驻消费一个 Pulsar 订阅（消费失败重投超限后进 system/dlq，由 worker-dlq 落库）。
+# 9 个队列消费者和 1 个 outbox relay 共用 backend 镜像。
+# 默认 worker 同时消费四个订阅。优雅退出参数由 base 的 worker 补丁统一注入。
 #
 # 为什么都不设探针：这些进程的 PID 1 就是 python 本体，进程崩了容器即退出、由
 # restartPolicy 拉起——探针能表达的语义已被退出码覆盖。而「消费卡住但进程还在」这类
@@ -30,6 +30,13 @@ spec:
     metadata:
       labels: *labels
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker
       containers:
         - name: worker
           image: lkm-service:latest
@@ -75,6 +82,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-send
       containers:
         - name: worker-send
           image: lkm-service:latest
@@ -110,6 +124,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-notify
       containers:
         - name: worker-notify
           image: lkm-service:latest
@@ -145,6 +166,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-notification
       containers:
         - name: worker-notification
           image: lkm-service:latest
@@ -181,6 +209,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-content-index
       containers:
         - name: worker-content-index
           image: lkm-service:latest
@@ -216,6 +251,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-dlq
       containers:
         - name: worker-dlq
           image: lkm-service:latest
@@ -232,7 +274,7 @@ spec:
 ---
 # outbox relay（M1）：Redis 租约选主 → 同一时刻仅一个实例扫描并投递 outbox_events。
 # **可安全扩副本**（多副本会自动一主多从，从者不轮询、不占 DB），但要看得见选主状态；
-# 基础档保持 1 副本，与 compose 一致。
+# 保持 2 副本，不按队列积压扩容。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -253,6 +295,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-outbox
       containers:
         - name: worker-outbox
           image: lkm-service:latest
@@ -294,6 +343,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-points-reward
       containers:
         - name: worker-points-reward
           image: lkm-service:latest
@@ -339,6 +395,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-points-stats
       containers:
         - name: worker-points-stats
           image: lkm-service:latest
@@ -384,6 +447,13 @@ spec:
         app.kubernetes.io/component: worker
         app.kubernetes.io/part-of: lkm
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker-points-tasks
       containers:
         - name: worker-points-tasks
           image: lkm-service:latest

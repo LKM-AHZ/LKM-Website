@@ -1,13 +1,16 @@
-# 生产 overlay 模板。
+# 生产模板。先配置实际域名、TLS、站点身份和镜像，再按顺序发布：
+#   python3 deploy/k8s/release.py prod --apply
+# RabbitMQ 部署继承本文件，入口见 deploy/k8s/README.md。
+# 生产的 backend 数据卷要求支持 RWX 的 StorageClass。
 #
-# 与 base 的差异都集中在「环境相关」的三类：域名/证书、对外暴露方式、站点身份。
-# 值用占位符标出，落地前必须按实际环境替换（见同目录 README 说明）。
-#
-#   kubectl kustomize deploy/k8s/overlays/prod --load-restrictor LoadRestrictionsNone | kubectl apply -f -
-#
-# 存储：沿用集群默认 StorageClass（多数云与自建集群都有 default SC）。
-# 若集群无默认 SC，或要多节点共享 backend_data，需另加 patch 指定 storageClassName
-# 与 accessModes（见 README「已知限制」关于 ReadWriteOnce 的说明）。
+# 发布前在此固定同一批次的两个镜像，Kustomize 会同时更新 Job 和应用。
+# images:
+#   - name: lkm-auth
+#     newName: registry.example/lkm-auth
+#     newTag: "2026.12.11-1"
+#   - name: lkm-service
+#     newName: registry.example/lkm-service
+#     newTag: "2026.12.11-1"
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -16,7 +19,6 @@ namespace: lkm
 resources:
   - ../../base
   - redis-sentinel.yaml
-  - keda-scaledobject.yaml
 
 patches:
   - path: gateway-domains.yaml

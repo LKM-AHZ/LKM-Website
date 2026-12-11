@@ -15,7 +15,6 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 CLUSTER="${CLUSTER:-lkm}"
 KUBECTL="${KUBECTL:-kubectl}"
 KIND="${KIND:-kind}"
-LOADRESTRICTOR="--load-restrictor LoadRestrictionsNone"
 
 # 本地构建的镜像（不存在任何 registry，必须注入）。
 # lkm-bot 属可选组件（base 里 replicas: 0）：镜像不存在时只提示，主栈验收不受影响；
@@ -87,8 +86,9 @@ if [ -n "$missing" ]; then
     echo "!! 以下可选镜像宿主机不存在，将由节点自行拉取：$missing" >&2
 fi
 
+export LKM_KUBE_CONTEXT="kind-$CLUSTER"
 echo "== 建命名空间（Secret/TLS 要先落进来，故先于 apply -k）"
-"$KUBECTL" apply -f deploy/k8s/base/namespace.yaml
+"$KUBECTL" --context "$LKM_KUBE_CONTEXT" apply -f deploy/k8s/base/namespace.yaml
 
 echo "== 生成 Secret 与 TLS 证书"
 # POSIX sh 没有 pipefail：生成器失败时管道退出码由 kubectl 决定，半份文档还会被 apply 进去，
@@ -98,39 +98,11 @@ for gen in deploy/k8s/gen-secret.sh deploy/k8s/gen-tls.sh; do
         echo "!! $gen 生成失败（或以空输出退出），终止" >&2
         exit 1
     fi
-    printf '%s\n' "$out" | "$KUBECTL" apply -f -
+    printf '%s\n' "$out" | "$KUBECTL" --context "$LKM_KUBE_CONTEXT" apply -f -
 done
 
-echo "== 应用清单"
-# 用 `kustomize | apply -f -` 而非 `apply -k`：后者不接受 --load-restrictor，
-# 而清单引用了 base 目录之外的既有资产（见 deploy/k8s/base/kustomization.yaml 顶部）
-"$KUBECTL" kustomize deploy/k8s/overlays/kind $LOADRESTRICTOR | "$KUBECTL" apply -f -
-
-# 注：Pulsar 的租户/namespace 由 **Pod 内的 sidecar** 建（Pod 重建即重跑，自愈），
-# 不再是 Job —— 故这里只需等 MinIO 建桶这一个一次性 Job。
-echo "== 等一次性 Job（建 MinIO 桶）"
-if ! "$KUBECTL" -n lkm wait --for=condition=complete job/minio-init --timeout=10m; then
-    echo "!! minio-init Job 未在超时内完成，查日志：$KUBECTL -n lkm logs job/minio-init" >&2
-    exit 1
-fi
-
-echo "== 让先于 Job 起来、可能已崩溃重启的应用 Pod 重连一次"
-# 只重启应用层（component ∈ app/worker）：中间件（component=infra）不依赖 minio-init
-# Job，重启它们只会拖长就绪时间、并在数据面刚拉起时制造抖动
-"$KUBECTL" -n lkm rollout restart deployment -l 'app.kubernetes.io/component in (app,worker)'
-
-echo "== 等待 rollout"
-# 从集群枚举而不是写死名单：清单增删 Deployment 时等待循环不会悄悄漏等
-failed=""
-for d in $("$KUBECTL" -n lkm get deploy -o jsonpath='{.items[*].metadata.name}'); do
-    if ! "$KUBECTL" -n lkm rollout status "deploy/$d" --timeout=10m; then
-        failed="$failed $d"
-    fi
-done
-if [ -n "$failed" ]; then
-    echo "!! 以下 Deployment 未在超时内 rollout 完成：$failed" >&2
-    exit 1
-fi
+echo "== 等待基础设施、顺序迁移并发布应用"
+KUBECTL="$KUBECTL" python3 deploy/k8s/release.py kind --apply
 
 echo
 echo "== 完成。查看："

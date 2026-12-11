@@ -1,0 +1,209 @@
+# KEDA 常驻其他命名空间，用完整 Service 域名连接，凭据和 worker 共用。
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq-auth
+  labels: {app.kubernetes.io/part-of: lkm}
+spec:
+  secretTargetRef:
+    - parameter: username
+      name: lkm-secrets
+      key: RABBITMQ_DEFAULT_USER
+    - parameter: password
+      name: lkm-secrets
+      key: RABBITMQ_DEFAULT_PASS
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.jobs
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.user-invalidate
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.audit
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.audit-permission
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-send
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker-send}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.send
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-notify
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker-notify}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.notify
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-notification
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker-notification}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.notification
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-content-index
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker-content-index}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.content-index
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-dlq
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker-dlq}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.dlq-persist
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-points-reward
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker-points-reward}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.points-reward
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-points-stats
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker-points-stats}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.points-stats
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-points-tasks
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  scaleTargetRef: {name: worker-points-tasks}
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.points-tasks
+        mode: QueueLength
+        value: "100"
+      authenticationRef: {name: rabbitmq-auth}

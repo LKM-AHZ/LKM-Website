@@ -4,9 +4,9 @@
 # （deploy/apisix/*、deploy/initdb/*、deploy/clickhouse/*、deploy/otel/*），
 # 这些文件在 base 目录之外。因此构建时必须放开 kustomize 的加载限制。
 # 注意 `kubectl apply -k` **不接受**该标志（只有 `kubectl kustomize` 接受），
-# 故部署走两步：
+# 部署由 release.py 统一渲染，分阶段提交依赖、迁移和应用。
 #
-#   kubectl kustomize deploy/k8s/overlays/kind --load-restrictor LoadRestrictionsNone | kubectl apply -f -
+#   python3 deploy/k8s/release.py kind --apply
 #   kustomize build deploy/k8s/base --load-restrictor LoadRestrictionsNone
 #
 # 这样做是为了**不留第二份副本**：路由模板、initdb 脚本、CH DDL、OTel 配置都只有一份，
@@ -141,3 +141,29 @@ labels:
   - pairs:
       app.kubernetes.io/part-of: lkm
     includeSelectors: false
+
+patches:
+  # service 镜像以 UID/GID 10001 运行。各个 /data 挂载方使用相同的卷组权限。
+  - target:
+      kind: Deployment
+      name: 'backend|worker|worker-points-(reward|stats|tasks)'
+    patch: |-
+      - op: add
+        path: /spec/template/spec/securityContext
+        value:
+          fsGroup: 10001
+          fsGroupChangePolicy: OnRootMismatch
+  # 各 worker 的主容器统一预留退出时间，避免十份重复配置。
+  - target:
+      kind: Deployment
+      labelSelector: app.kubernetes.io/component=worker
+    patch: |-
+      - op: add
+        path: /spec/template/spec/terminationGracePeriodSeconds
+        value: 30
+      - op: add
+        path: /spec/template/spec/containers/0/lifecycle
+        value:
+          preStop:
+            exec:
+              command: ['sh', '-c', 'sleep 10']

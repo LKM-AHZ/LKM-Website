@@ -1,6 +1,6 @@
 # LKM 服务部署教程
 
-> 配置核对：2026-11-28。镜像版本、变量默认值和服务依赖以 `docker-compose.yml` 为准。
+> 配置核对：2026-11-28。Kubernetes 发布流程更新于 2026-12-11。Compose 镜像版本、变量默认值和服务依赖以 `docker-compose.yml` 为准。
 
 > 正式域名尚未确定。本文 `.example` 地址均为占位示例；Compose 默认仅配置本地回环与容器服务名。
 > 上线前请显式配置网关域名、允许的 Host、WebAuthn 身份、OAuth 回调及存储公网地址。
@@ -96,8 +96,8 @@ Compose 默认使用 RabbitMQ（`rabbitmq` 服务内置在 `docker-compose.yml`�
 
 Kubernetes 生产部署可用 `deploy/k8s/overlays/rabbitmq`：先在密钥源设置
 `RABBITMQ_DEFAULT_PASS` 和 `LKM_RABBITMQ_URL=amqp://lkm:<URL编码后的密码>@rabbitmq:5672/`，
-重跑 `deploy/k8s/gen-secret.sh`，再渲染该 overlay。它继承 `prod` 配置，以 RabbitMQ
-StatefulSet 取代 Pulsar。切换已有集群时也需先排空旧订阅，停掉旧 worker，并显式删除
+更新集群 Secret，再按第八节发布。它继承 `prod` 配置，以 RabbitMQ Cluster Operator
+管理的三节点集群取代 Pulsar。切换已有集群时也需先排空旧订阅，停掉旧 worker，并显式删除
 旧的 `pulsar` StatefulSet/Service（普通 `kubectl apply` 不会删除新清单中缺席的资源）；
 切换不会搬迁 broker 中的消息。
 监控使用 `message_subscription_backlog{broker=...}`；原 `pulsar_subscription_backlog`
@@ -693,8 +693,11 @@ schema 已变化时先确认旧镜像兼容；需要恢复数据时按下面的�
 
 ## 八、Kubernetes 部署（可选）
 
-入口见 [Kustomize 部署说明](../deploy/k8s/README.md)。先创建命名空间，再导入 Secret 和证书，
-最后渲染并应用 overlay。当前清单的渲染阻塞见 Kubernetes 说明；先解决并确认渲染通过。本地 kind 脚本封装了部署步骤：
+入口见 [Kustomize 部署说明](../deploy/k8s/README.md)。生产先创建命名空间、导入 Secret
+和证书，在 prod overlay 固定发布镜像，再运行 `python3 deploy/k8s/release.py rabbitmq --apply`。
+脚本等待认证库、业务库依次迁移完成，再发布应用。直接将整套清单交给
+`kubectl apply` 会绕过这一顺序。迁移须兼容滚动期间仍在运行的旧版本。
+本地 kind 脚本封装了部署步骤。
 
 ```sh
 sh deploy/k8s/overlays/kind/setup.sh

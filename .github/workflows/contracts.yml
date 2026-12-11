@@ -62,7 +62,7 @@ jobs:
           # .gitignore、`docs/`（恢复演练断言会读 docs/DEPLOYMENT.md 的正文）、
           # tools/（backup.py）、scripts/，以及会改变被测内容的子模块指针。
           # `DEPLOYMENT.md` 单独保留：文档若被移回根目录也能触发（多跑一次的代价可忽略）。
-          if echo "$changed" | grep -qE '^(docker-compose\.yml|\.env\.example|\.gitignore|DEPLOYMENT\.md|docs/|deploy/|tools/|scripts/|LKM-service|LKM-bot|LKM-auth|\.github/workflows/contracts\.yml)'; then
+          if echo "$changed" | grep -qE '^(docker-compose\.yml|\.env\.example|\.gitignore|DEPLOYMENT\.md|docs/|deploy/|tools/|scripts/|tests/test_k8s_release\.py|LKM-service|LKM-bot|LKM-auth|\.github/workflows/contracts\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -91,6 +91,10 @@ jobs:
         if: steps.changed.outputs.run == 'true'
         working-directory: LKM-service
         run: uv sync --frozen
+
+      - name: 渲染 K8s 清单并验证迁移发布顺序（离线）
+        if: steps.changed.outputs.run == 'true'
+        run: LKM-service/.venv/bin/python -m pytest tests/test_k8s_release.py -q
 
       - name: 跑跨仓部署契约
         if: steps.changed.outputs.run == 'true'

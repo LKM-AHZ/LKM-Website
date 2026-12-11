@@ -1,5 +1,5 @@
 # kind 单节点：退回单 Redis、RWO 共享卷、单 Postgres。
-# RedisFailover/KEDA CR 只在 prod overlay 出现，kind 无需删除。
+# RedisFailover 来自 prod，KEDA 仅在 rabbitmq 中启用。
 apiVersion: v1
 kind: Service
 metadata:

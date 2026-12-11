@@ -4,6 +4,7 @@ namespace: lkm
 resources:
   - ../prod
   - rabbitmq.yaml
+  - keda-scaledobject.yaml
 patches:
   - path: delete-pulsar-service.yaml
   - path: delete-pulsar-statefulset.yaml

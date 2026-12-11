@@ -1,6 +1,6 @@
 # 迁移 Job：auth 链先执行，业务链后执行；两者成功后应用才滚动。
 # 应用侧 LKM_MIGRATE_ON_START=false，只校验 alembic_version == head。
-# Job spec 不可变：每次发布前先 `kubectl -n lkm delete job migrate-auth migrate-biz --ignore-not-found`。
+# 由 deploy/k8s/release.py 逐个创建并等待完成。避免整套 apply 或删除仍在运行的 Job。
 apiVersion: batch/v1
 kind: Job
 metadata:

@@ -1,5 +1,5 @@
-# 多副本的 PDB / HPA / KEDA 扩缩。
-# 前置：metrics-server（HPA）与 KEDA CRD（ScaledObject/TriggerAuthentication）。
+# 多副本 PDB 与 CPU HPA。HPA 依赖 metrics-server。
+# 按队列积压扩缩的 KEDA 资源只在 overlays/rabbitmq 中启用。
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -74,3 +74,105 @@ spec:
           type: Utilization
           averageUtilization: 70
 
+
+# 每个订阅进程单独保留可用副本，避免一次驱逐同一组的全部 Pod。
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-send
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-send}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-notify
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-notify}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-notification
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-notification}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-content-index
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-content-index}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-dlq
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-dlq}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-outbox
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-outbox}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-points-reward
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-points-reward}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-points-stats
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-points-stats}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker-points-tasks
+  labels: {app.kubernetes.io/component: worker, app.kubernetes.io/part-of: lkm}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: worker-points-tasks}
