@@ -11,3 +11,6 @@ metadata:
     service.beta.kubernetes.io/aws-load-balancer-type: nlb
 spec:
   type: LoadBalancer
+  # 保真实客户端 IP（LB 直连本节点 APISIX）；若前置 LB 终止连接，
+  # 必须由前置设备透传 PROXY protocol/XFF，不能保留 Cluster 策略。
+  externalTrafficPolicy: Local

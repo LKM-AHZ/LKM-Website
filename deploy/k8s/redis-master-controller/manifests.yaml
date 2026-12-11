@@ -1,0 +1,86 @@
+# redis-master-controller：把 Sentinel 当前 master 写进 `redis` Service 的 Endpoints。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: redis-master-controller
+  labels:
+    app.kubernetes.io/name: redis-master-controller
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: redis-master-controller
+  labels:
+    app.kubernetes.io/name: redis-master-controller
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+rules:
+  - apiGroups: [""]
+    resources: ["endpoints"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: redis-master-controller
+  labels:
+    app.kubernetes.io/name: redis-master-controller
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: redis-master-controller
+subjects:
+  - kind: ServiceAccount
+    name: redis-master-controller
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-master-controller
+  labels:
+    app.kubernetes.io/name: redis-master-controller
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis-master-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis-master-controller
+        app.kubernetes.io/component: infra
+        app.kubernetes.io/part-of: lkm
+    spec:
+      serviceAccountName: redis-master-controller
+      containers:
+        - name: controller
+          image: lkm-service:latest
+          imagePullPolicy: IfNotPresent
+          command: ['python', '/app/redis_master_controller.py']
+          env:
+            - name: NAMESPACE
+              value: lkm
+            - name: ENDPOINTS_NAME
+              value: redis
+            - name: MASTER_NAME
+              value: mymaster
+            - name: SENTINEL_HOSTS
+              value: rfs-redis-core:26379
+          volumeMounts:
+            - name: controller
+              mountPath: /app/redis_master_controller.py
+              subPath: controller.py
+              readOnly: true
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 128Mi }
+      volumes:
+        - name: controller
+          configMap:
+            name: redis-master-controller

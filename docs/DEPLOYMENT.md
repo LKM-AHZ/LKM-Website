@@ -542,6 +542,20 @@ lkmbot 配置了 SSO 公钥后，`/auth/login`、`/auth/setup` 与 `/auth/deskto
 `dashboard.auth_mode`（`local`/`both`/`backend`）只在**独立面板部署**（未配置 SSO 公钥）时
 生效，集成部署不要依赖它。
 
+**权限中心上线顺序**：先发布 auth（新增 `platform_accounts` / `role_permissions` 与内部权限接口），
+再执行一次业务库授权导入：
+`python scripts/migrate_rbac_to_auth.py --from-db-url <业务库 DSN> --auth-url http://auth:8001 --auth-token <内部令牌> --actor-id <持 auth.permission.grant 的管理员 uid>`。
+随后把旧 `admins_id` 列表迁成平台账号：
+`python scripts/migrate_platform_accounts.py --config data/cmd_config.json --platform qq --auth-url http://auth:8001 --auth-token <内部令牌> --actor-id <管理员 uid>`；
+webchat 管理员需再按 `--platform webchat` 跑一次（open_api 的保留用户名校验只认 webchat 平台账号）。
+旧面板定时任务用 `scripts/migrate_cron_legacy_admin.py --db data/data_v4.db` 标记 `legacy_admin`，
+再切换 service 与 bot。平台账号在 bot 面板「平台账号」页维护（`platform.account.manage`），
+WebUI 不再有 `admins_id` 配置，API key 也不再支持 `config:edit_admin`。
+清理版本随业务链 `0005_drop_role_permissions` 删除业务库的旧 `role_permissions` 表；
+**必须先跑完上面的授权导入再升级 service**，否则旧表数据随迁移丢失。回滚该版本会用
+`alembic downgrade` 重建空表，但不会恢复数据——授权数据已在 auth 库，应用回滚只需回退
+service/bot 版本即可继续从 auth 读取。
+
 **面板静态资源全部自托管**：字体（Outfit / Noto Sans，SIL OFL，随源码打包）、提供商图标
 （`@lobehub/icons-static-svg`，构建期打包）、语音检测运行时（构建期从 `node_modules` 复制到
 `public/vendor/vad`，已 gitignore）都不再请求第三方 CDN，也不需要额外配置。构建日志里不应再

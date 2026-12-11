@@ -24,7 +24,8 @@ groups:
         # ⚠️ 前提是**部署了** worker/auth 进程。纯 backend 的开发栈天然为 0（没有生产者），
         # 那种部署下请把本规则移除或加 `and on() kube_deployment_status_replicas_available`
         # 之类的前置条件——本仓 compose/k8s 清单都带 worker，故默认保留。
-        expr: metrics_relay_up == 0
+        # 多副本下只有 leader 会更新本地 up；用 max() 聚合，避免把 follower 的 0 当成故障。
+        expr: max(metrics_relay_up) == 0
         for: 10m
         labels:
           severity: warning

@@ -17,8 +17,12 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
-  strategy: { type: Recreate }
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: worker
@@ -44,9 +48,6 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
-          resources:
-            requests: { cpu: 100m, memory: 384Mi }
-            limits: { memory: 1Gi }
       volumes:
         # 与 backend 同卷同路径（LKM_BLOG_REPO_DIR=/data/blog_repos）
         - name: data
@@ -63,7 +64,7 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-send
@@ -87,9 +88,6 @@ spec:
           envFrom:
             - configMapRef: { name: lkm-config }
             - secretRef: { name: lkm-secrets }
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
 ---
 # 对象事件登记订阅
 apiVersion: apps/v1
@@ -101,7 +99,7 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-notify
@@ -125,9 +123,6 @@ spec:
           envFrom:
             - configMapRef: { name: lkm-config }
             - secretRef: { name: lkm-secrets }
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
 ---
 # 站内信生成（M6.8）：消费 biz/points.apply 生成通知并 WS 推送
 apiVersion: apps/v1
@@ -139,7 +134,7 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-notification
@@ -163,9 +158,6 @@ spec:
           envFrom:
             - configMapRef: { name: lkm-config }
             - secretRef: { name: lkm-secrets }
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
 ---
 # 检索引擎索引同步：消费 biz/content.events，增量同步 Meilisearch/OpenSearch
 # （引擎由 LKM_SEARCH_ENGINE 择一；未启用外部引擎时事件被记账、无索引写入）
@@ -178,7 +170,7 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-content-index
@@ -202,9 +194,6 @@ spec:
           envFrom:
             - configMapRef: { name: lkm-config }
             - secretRef: { name: lkm-secrets }
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
 ---
 # 死信落库：消费 system/dlq 落到 event_failures，供分析管道导出与人工排查
 apiVersion: apps/v1
@@ -216,7 +205,7 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-dlq
@@ -240,9 +229,6 @@ spec:
           envFrom:
             - configMapRef: { name: lkm-config }
             - secretRef: { name: lkm-secrets }
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
 ---
 # outbox relay（M1）：Redis 租约选主 → 同一时刻仅一个实例扫描并投递 outbox_events。
 # **可安全扩副本**（多副本会自动一主多从，从者不轮询、不占 DB），但要看得见选主状态；
@@ -256,7 +242,7 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-outbox
@@ -280,9 +266,6 @@ spec:
           envFrom:
             - configMapRef: { name: lkm-config }
             - secretRef: { name: lkm-secrets }
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
 ---
 # points 三订阅扇出（M4）：同一 topic biz/points.apply 挂三个 Shared subscription，
 # 各由独立进程消费，真实故障隔离——停一个不影响其余。
@@ -295,8 +278,12 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
-  strategy: { type: Recreate }
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-points-reward
@@ -323,9 +310,6 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -339,8 +323,12 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
-  strategy: { type: Recreate }
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-points-stats
@@ -367,9 +355,6 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -383,8 +368,12 @@ metadata:
     app.kubernetes.io/component: worker
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
-  strategy: { type: Recreate }
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: worker-points-tasks
@@ -411,9 +400,6 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
       volumes:
         - name: data
           persistentVolumeClaim:

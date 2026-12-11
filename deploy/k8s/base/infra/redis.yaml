@@ -1,28 +1,17 @@
-# Redis：leader 租约（M1.2）、共享限流、L2 缓存。**硬依赖**——
-# /readiness 在 Redis 不可达时返 503（M6.2 口径：L2 缺失即无一致性锚点）。
-# **不持久化**（`--save '' --appendonly no`，与 compose、Dragonfly 后端完全对齐）：
-# 原先靠 AOF 兜底的租约 / 限流计数已改为不依赖持久化——租约短 TTL 自愈、限流 fail-open、
-# admin 单设备撤销落 DB 表（`revoked_access_tokens`）。重启即空属预期，见 docs/DEPLOYMENT.md
-# 「八·一、切换 L2 后端」。
+# Redis HA：Spotahome Redis Operator 管理 1 master + 1 replica + 3 Sentinel。
+#
+# 前置：集群需安装 spotahome/redis-operator 的 CRD/控制器
+# （helm repo add spotahome https://spotahome.github.io/redis-operator）。
+# 应用通过 Sentinel 发现主节点（LKM_REDIS_SENTINEL_*）；APISIX 不认 Sentinel，
+# 用 `redis` Service + redis-master-controller 维护的 Endpoints 指向当前 master。
+#
+# 三套实例：
+#   redis-core     锁/限流/WS/presence/选主（硬依赖）
+#   redis-cache    L2 缓存（可选拆分，前缀未路由时不影响）
+#   redis-realtime Centrifugo 专用 pub/sub + history
+---
 apiVersion: v1
 kind: Service
-metadata:
-  name: redis
-  labels: &labels
-    app.kubernetes.io/name: redis
-    app.kubernetes.io/component: infra
-    app.kubernetes.io/part-of: lkm
-spec:
-  clusterIP: None
-  selector:
-    app.kubernetes.io/name: redis
-  ports:
-    - name: redis
-      port: 6379
-      targetPort: redis
----
-apiVersion: apps/v1
-kind: StatefulSet
 metadata:
   name: redis
   labels:
@@ -30,49 +19,9 @@ metadata:
     app.kubernetes.io/component: infra
     app.kubernetes.io/part-of: lkm
 spec:
-  serviceName: redis
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: redis
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: redis
-        app.kubernetes.io/component: infra
-        app.kubernetes.io/part-of: lkm
-    spec:
-      securityContext:
-        runAsUser: 0
-        fsGroup: 999
-      containers:
-        - name: redis
-          image: redis:7-alpine
-          imagePullPolicy: IfNotPresent
-          args: ['redis-server', '--save', '', '--appendonly', 'no', '--dir', '/data']
-          ports:
-            - name: redis
-              containerPort: 6379
-          volumeMounts:
-            - name: data
-              mountPath: /data
-          readinessProbe:
-            exec:
-              command: ['redis-cli', 'ping']
-            initialDelaySeconds: 3
-            periodSeconds: 10
-          livenessProbe:
-            exec:
-              command: ['redis-cli', 'ping']
-            periodSeconds: 20
-          resources:
-            requests: { cpu: 50m, memory: 128Mi }
-            limits: { memory: 512Mi }
-  volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        accessModes: [ReadWriteOnce]
-        resources:
-          requests:
-            storage: 2Gi
+  # 无 selector：Endpoints 由 redis-master-controller 按 Sentinel 当前 master 维护。
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+

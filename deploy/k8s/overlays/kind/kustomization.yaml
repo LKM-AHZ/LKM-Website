@@ -17,10 +17,12 @@ namespace: lkm
 
 resources:
   - ../../base
+  - redis-single.yaml
 
 patches:
   - path: patch-apisix-nodeport.yaml
   - path: site-identity.yaml
+  - path: patch-kind-infra.yaml
 
 # 本地构建的镜像不进任何 registry，由 kind load docker-image 直接塞进节点。
 # imagePullPolicy 在 base 里已是 IfNotPresent，故节点优先用本地镜像、不去远端拉。

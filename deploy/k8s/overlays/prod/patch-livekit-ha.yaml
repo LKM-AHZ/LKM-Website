@@ -1,0 +1,7 @@
+# HA 档启用 LiveKit：2 副本 + hostNetwork + required 反亲和（≥3 节点）。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: livekit
+spec:
+  replicas: 2

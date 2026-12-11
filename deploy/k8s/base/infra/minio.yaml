@@ -1,5 +1,8 @@
-# MinIO：S3 兼容对象存储（文件库文件 + 成员头像）。仅集群内可见，
-# 浏览器侧经 APISIX `/lkm/` 路径转发（预签名 URL 的 host 由网关改写成公网站点域名）。
+# MinIO 分布式（3 节点 × 2 盘，EC 容忍单节点 + 单盘故障）。
+#
+# 仅集群内可见，浏览器侧经 APISIX `/lkm/` 路径转发（预签名 URL 的 host
+# 由网关改写成公网站点域名）。这里不用 MinIO Operator，直接起 StatefulSet，
+# 避免再引入一个 CRD/控制器；6 个 drive 的 Set 默认 parity 可容忍 2 个节点。
 apiVersion: v1
 kind: Service
 metadata:
@@ -30,7 +33,8 @@ metadata:
     app.kubernetes.io/part-of: lkm
 spec:
   serviceName: minio
-  replicas: 1
+  replicas: 3
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app.kubernetes.io/name: minio
@@ -41,11 +45,30 @@ spec:
         app.kubernetes.io/component: infra
         app.kubernetes.io/part-of: lkm
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: minio
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: minio
           image: minio/minio:latest
           imagePullPolicy: IfNotPresent
-          args: ['server', '/data', '--console-address', ':9001']
+          args:
+            - server
+            - --console-address
+            - ':9001'
+            # 6 个 drive 必须显式列出；MinIO 要求各节点 drive 顺序一致。
+            - http://minio-0.minio.lkm.svc.cluster.local:9000/data0
+            - http://minio-0.minio.lkm.svc.cluster.local:9000/data1
+            - http://minio-1.minio.lkm.svc.cluster.local:9000/data0
+            - http://minio-1.minio.lkm.svc.cluster.local:9000/data1
+            - http://minio-2.minio.lkm.svc.cluster.local:9000/data0
+            - http://minio-2.minio.lkm.svc.cluster.local:9000/data1
           ports:
             - name: s3
               containerPort: 9000
@@ -59,8 +82,10 @@ spec:
               valueFrom:
                 secretKeyRef: { name: lkm-secrets, key: MINIO_ROOT_PASSWORD }
           volumeMounts:
-            - name: data
-              mountPath: /data
+            - name: data0
+              mountPath: /data0
+            - name: data1
+              mountPath: /data1
           readinessProbe:
             httpGet: { path: /minio/health/ready, port: s3 }
             initialDelaySeconds: 5
@@ -69,16 +94,37 @@ spec:
             httpGet: { path: /minio/health/live, port: s3 }
             periodSeconds: 20
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 1Gi }
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 2Gi }
   volumeClaimTemplates:
     - metadata:
-        name: data
+        name: data0
       spec:
         accessModes: [ReadWriteOnce]
         resources:
           requests:
             storage: 20Gi
+    - metadata:
+        name: data1
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: minio
+  labels:
+    app.kubernetes.io/name: minio
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: minio
 ---
 # 建桶（必做）：MinIO 不自动创建桶，**后端 S3 存储层不会代建**——
 # 缺桶时文件库上传与头像读写全部 404/失败，且应用日志只会报 S3 NoSuchBucket。
@@ -116,6 +162,8 @@ spec:
                 sleep 5
               done
               mc mb --ignore-existing "local/${LKM_S3_BUCKET}"
+              # pgBackRest 仓库桶（postgres-backup ConfigMap 的 repo1-s3-bucket）
+              mc mb --ignore-existing "local/lkm-backup"
               mc ls local
           env:
             - name: MINIO_ROOT_USER

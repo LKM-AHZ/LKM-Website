@@ -1,14 +1,14 @@
 # LKM Kubernetes 部署（Kustomize）
 
-> 配置核对：2026-11-28。清单首先用于 kind 单节点验证；生产需处理下面的存储、
+> 配置核对：2026-12-11。清单首先用于 kind 单节点验证；生产需处理下面的存储、
 > 消息持久化、证书及组件差异。基础配置与密钥说明见 [部署手册](../../docs/DEPLOYMENT.md)。
 
 ## 当前验证状态
 
-2026-11-28 本轮静态检查中，kind overlay 渲染失败：应用清单
-[`auth.yaml`](base/app/auth.yaml)、[`backend.yaml`](base/app/backend.yaml) 与
-[`workers.yaml`](base/app/workers.yaml) 的同一容器映射内重复声明 `resources`。
-修复这些重复键并重新渲染通过后，才能执行下面的部署流程；本轮未连接集群或执行 apply。
+2026-12-11：`overlays/kind`、`overlays/prod`、`overlays/rabbitmq` 均已通过
+`kubectl kustomize` 渲染（重复 `resources` 键已修复）。未连接集群执行 apply；
+HA 档的故障演练仍需在真实 ≥3 节点集群完成。第三方 CRD（Redis Operator、
+RabbitMQ Cluster Operator、KEDA）必须先安装，否则 apply 会报 no matches for kind。
 
 ## 前置条件
 
@@ -23,8 +23,8 @@
 |---|---|
 | `base/` | 命名空间 lkm、配置、应用、基础设施与网关 |
 | `overlays/kind/` | 本地 NodePort 与站点身份，含 setup/load-image 脚本 |
-| `overlays/prod/` | 生产域名、站点身份、TLS 与 LoadBalancer 模板 |
-| `overlays/rabbitmq/` | 继承 prod，以 RabbitMQ 替换 Pulsar |
+| `overlays/prod/` | 生产域名、站点身份、TLS、LoadBalancer、Redis Sentinel CR 与 KEDA CR |
+| `overlays/rabbitmq/` | **HA 生产入口**：继承 prod，以 RabbitMQ 3 节点替换 Pulsar |
 | `components/redis-dragonfly/` | Redis 的 Dragonfly 替换组件 |
 | `signoz/` | 可选 SigNoz 清单 |
 | `gen-secret.sh`、`gen-tls.sh` | 应用 Secret 与网关证书 Secret |
@@ -56,7 +56,12 @@ kubectl kustomize deploy/k8s/overlays/kind --load-restrictor LoadRestrictionsNon
 
 `gen-tls.sh` 默认生成自签证书，只用于验证；生产按脚本的键名导入正式证书。
 生产还要修改 `overlays/prod/gateway-domains.yaml`、`site-identity.yaml` 和
-`gateway-tls.yaml` 的示例地址、证书键和挂载路径，并选择对应 overlay。
+`gateway-tls.yaml` 的示例地址、证书键和挂载路径。
+
+**HA 生产用 `overlays/rabbitmq`，不是 `overlays/prod`**：前者继承 prod 并切到
+RabbitMQ 3 节点；两者都要求集群已安装 Redis Operator、RabbitMQ Cluster Operator、
+KEDA 与 metrics-server（CRD 先于 apply）。kind/单节点用 `overlays/kind`，
+它已退回单 Redis/RWO 且不含第三方 CR。
 
 若由 Infisical 注入配置，可用一个空的普通文件禁止本地 `.env` 回退。
 `gen-secret.sh` 要求 ENV_FILE 是存在的普通文件，不能用 `/dev/null`：

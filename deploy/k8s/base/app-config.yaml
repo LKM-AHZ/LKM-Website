@@ -19,15 +19,25 @@ data:
   LKM_DB_PORT: "5432"
   LKM_DB_NAME: lkm
   LKM_DB_USER: lkm
+  # Sentinel 发现优先于 URL；URL 仅保留账号/DB 形态（Sentinel 模式下主机名不参与连接）。
   LKM_REDIS_URL: redis://redis:6379/0
+  LKM_REDIS_SENTINEL_HOSTS: rfs-redis-core:26379
+  LKM_REDIS_SENTINEL_MASTER: mymaster
+  # L2 缓存拆分预留：配上 hosts + 前缀后才启用第二后端。
+  # LKM_REDIS_SENTINEL_HOSTS_SECONDARY: rfs-redis-cache:26379
+  # LKM_REDIS_SENTINEL_MASTER_SECONDARY: mymaster
   LKM_MESSAGE_BUS: pulsar
   LKM_PULSAR_URL: pulsar://pulsar:6650
   LKM_PULSAR_ADMIN_URL: http://pulsar:8080
   LKM_AUTH_HTTP_URL: http://auth:8001
   LKM_WEB_WORKERS: "1"
+  # 多副本：迁移由独立 Job 执行，应用只校验 schema。
+  LKM_USE_ALEMBIC: "true"
+  LKM_MIGRATE_ON_START: "false"
   LKM_BLOG_REPO_DIR: /data/blog_repos
   LKM_FILES_STORE_DIR: /data/files_store
   LKM_STORAGE_BACKEND: s3
+  LKM_FILES_CLAMAV_ADDRESS: clamav:3310
   LKM_S3_ENDPOINT_URL: http://minio:9000
   LKM_S3_BUCKET: lkm
   LKM_S3_PREFIX: files

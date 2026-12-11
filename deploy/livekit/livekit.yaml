@@ -9,6 +9,11 @@
 #   - 7882/udp：WebRTC 单端口 UDP（LiveKit 的 single-port 模式，避免开大段端口）
 port: 7880
 
+# 多节点协调：LiveKit 用 Redis 在 SFU 节点间同步房间/参与者。
+# 指向稳定主端点（k8s 为 redis-master-controller 维护的 Service；compose 为 redis 服务名）。
+redis:
+  address: redis:6379
+
 rtc:
   tcp_port: 7881
   udp_port: 7882

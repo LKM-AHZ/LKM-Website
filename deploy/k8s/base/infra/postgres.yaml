@@ -1,22 +1,135 @@
-# PostgreSQL：业务库 lkm + 独立 AUTH 库 lkm_auth（同实例）。
-# 用 StatefulSet 而非 Deployment：稳定网络标识 + volumeClaimTemplates 保证重建后
-# 仍绑回同一 PVC（Deployment 的 Pod 名随机，PVC 需另建且易被误删）。
+# PostgreSQL HA：3 节点 Patroni + TimescaleDB（timescaledb-ha 镜像）。
+#
+# - Patroni DCS 直接用 Kubernetes API，不额外部署 etcd；
+# - `postgres` Service 只选中 master Pod，应用连接串保持不变（postgres:5432）；
+# - 同步复制 1 个 standby（synchronous_mode），单节点故障 RPO=0；
+# - pgBackRest 备份到 MinIO，配置见 postgres-backup.yaml；
+# - 首次 bootstrap 由 post_bootstrap 脚本建 lkm 角色、lkm/lkm_auth 库与 timescaledb 扩展。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-bootstrap
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+data:
+  post_bootstrap.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    : "${LKM_DB_PASSWORD:?LKM_DB_PASSWORD required}"
+    psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c \
+      "CREATE ROLE lkm LOGIN SUPERUSER" 2>/dev/null || true
+    psql -v ON_ERROR_STOP=1 -U postgres -d postgres -v pwd="$LKM_DB_PASSWORD" -c \
+      "ALTER ROLE lkm PASSWORD :'pwd'"
+    for db in lkm lkm_auth; do
+      if [ "$(psql -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$db'")" != "1" ]; then
+        createdb -U postgres -O lkm "$db"
+      fi
+    done
+    psql -v ON_ERROR_STOP=1 -U postgres -d lkm -c \
+      "CREATE EXTENSION IF NOT EXISTS timescaledb"
+    # 先建 pgBackRest stanza，再让 archive_mode 开始归档；bucket 由 minio-init 创建。
+    pgbackrest --stanza=lkm --config=/etc/pgbackrest/pgbackrest.conf \
+      stanza-create 2>/dev/null || true
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+rules:
+  - apiGroups: [""]
+    resources: ["endpoints"]
+    verbs: ["get", "create", "patch", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "patch", "update", "watch"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: postgres
+subjects:
+  - kind: ServiceAccount
+    name: postgres
+---
 apiVersion: v1
 kind: Service
 metadata:
   name: postgres
-  labels: &labels
+  labels:
     app.kubernetes.io/name: postgres
     app.kubernetes.io/component: infra
     app.kubernetes.io/part-of: lkm
 spec:
-  clusterIP: None          # headless：client 直连 Pod，去掉一层转发
+  selector:
+    app.kubernetes.io/name: postgres
+    role: master
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-replicas
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  selector:
+    app.kubernetes.io/name: postgres
+    role: replica
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-headless
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  clusterIP: None
   selector:
     app.kubernetes.io/name: postgres
   ports:
     - name: postgres
       port: 5432
       targetPort: postgres
+    - name: patroni
+      port: 8008
+      targetPort: patroni
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -27,8 +140,9 @@ metadata:
     app.kubernetes.io/component: infra
     app.kubernetes.io/part-of: lkm
 spec:
-  serviceName: postgres
-  replicas: 1
+  serviceName: postgres-headless
+  replicas: 3
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app.kubernetes.io/name: postgres
@@ -39,66 +153,172 @@ spec:
         app.kubernetes.io/component: infra
         app.kubernetes.io/part-of: lkm
     spec:
-      securityContext:
-        # timescale/timescaledb 基于 alpine，官方 entrypoint 同样以 root 启动后降权到
-        # postgres（uid 70），故沿用与 postgres:16-alpine 相同的 uid/fsGroup。
-        runAsUser: 0
-        fsGroup: 70
+      serviceAccountName: postgres
+      terminationGracePeriodSeconds: 60
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: postgres
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: postgres
-          # TimescaleDB 版 PG16：outbox、积分及 auth 审计表使用 hypertable。
-          image: timescale/timescaledb:latest-pg16
+          image: timescale/timescaledb-ha:pg16.4-ts2.16.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: postgres
               containerPort: 5432
+            - name: patroni
+              containerPort: 8008
           env:
-            - name: POSTGRES_USER
+            - name: PATRONI_NAME
               valueFrom:
-                secretKeyRef: { name: lkm-secrets, key: POSTGRES_USER }
-            - name: POSTGRES_PASSWORD
+                fieldRef: { fieldPath: metadata.name }
+            - name: PATRONI_KUBERNETES_NAMESPACE
+              value: lkm
+            - name: PATRONI_KUBERNETES_LABELS
+              value: '{"app.kubernetes.io/name":"postgres"}'
+            - name: PATRONI_KUBERNETES_USE_ENDPOINTS
+              value: "true"
+            - name: PATRONI_KUBERNETES_POD_IP
+              valueFrom:
+                fieldRef: { fieldPath: status.podIP }
+            - name: PATRONI_KUBERNETES_PORTS
+              value: '[{"name":"postgres","port":5432}]'
+            - name: PATRONI_SCOPE
+              value: lkm
+            - name: PATRONI_POSTGRESQL_DATA_DIR
+              value: /home/postgres/pgdata/data
+            - name: PATRONI_POSTGRESQL_LISTEN
+              value: 0.0.0.0:5432
+            - name: PATRONI_POSTGRESQL_CONNECT_ADDRESS
+              value: "$(PATRONI_NAME).postgres-headless.lkm.svc.cluster.local:5432"
+            - name: PATRONI_RESTAPI_LISTEN
+              value: 0.0.0.0:8008
+            - name: PATRONI_RESTAPI_CONNECT_ADDRESS
+              value: "$(PATRONI_NAME).postgres-headless.lkm.svc.cluster.local:8008"
+            - name: PATRONI_SUPERUSER_USERNAME
+              value: postgres
+            - name: PATRONI_SUPERUSER_PASSWORD
               valueFrom:
                 secretKeyRef: { name: lkm-secrets, key: POSTGRES_PASSWORD }
-            - name: POSTGRES_DB
-              value: lkm
-            # initdb 脚本只在**数据目录为空**时执行（首启）。已初始化后再改脚本不生效——
-            # 与 compose 行为一致，AUTH 库补建等变更须走迁移而非改此脚本。
-            - name: PGDATA
-              value: /var/lib/postgresql/data/pgdata
+            - name: PATRONI_REPLICATION_USERNAME
+              value: replicator
+            - name: PATRONI_REPLICATION_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: LKM_DB_PASSWORD }
+            - name: PATRONI_SYNCHRONOUS_MODE
+              value: "true"
+            - name: PATRONI_SYNCHRONOUS_NODE_COUNT
+              value: "1"
+            # timescaledb-ha 用 SPILO_CONFIGURATION 合并自定义 Patroni 配置；
+            # bootstrap/postgresql.parameters/pg_hba 不能经由 PATRONI_* 环境变量注入。
+            - name: SPILO_CONFIGURATION
+              value: |
+                bootstrap:
+                  post_bootstrap: /etc/patroni/post_bootstrap.sh
+                postgresql:
+                  parameters:
+                    shared_preload_libraries: timescaledb
+                    max_connections: "500"
+                    archive_mode: "on"
+                    archive_command: "pgbackrest --stanza=lkm --config=/etc/pgbackrest/pgbackrest.conf archive-push %p"
+                  pg_hba:
+                    - local all all trust
+                    - host all all 0.0.0.0/0 scram-sha-256
+                    - host replication replicator 0.0.0.0/0 scram-sha-256
+            - name: LKM_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: LKM_DB_PASSWORD }
+            - name: PGBACKREST_REPO1_S3_KEY
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: MINIO_ROOT_USER }
+            - name: PGBACKREST_REPO1_S3_KEY_SECRET
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: MINIO_ROOT_PASSWORD }
           volumeMounts:
             - name: data
-              mountPath: /var/lib/postgresql/data
-            - name: initdb
-              mountPath: /docker-entrypoint-initdb.d
+              mountPath: /home/postgres/pgdata
+            - name: bootstrap
+              mountPath: /etc/patroni/post_bootstrap.sh
+              subPath: post_bootstrap.sh
+              readOnly: true
+            - name: pgbackrest
+              mountPath: /etc/pgbackrest/pgbackrest.conf
+              subPath: pgbackrest.conf
               readOnly: true
           readinessProbe:
             exec:
-              command: ['sh', '-c', 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
-            initialDelaySeconds: 5
+              command: ['bash', '-c', 'pg_isready -h 127.0.0.1 -U postgres']
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6
-          # liveness 用同一命令但阈值放宽：pg_isready 在长事务/检查点期间可能瞬时失败，
-          # 判死重启会中断正在跑的迁移。startup 探针负责扛住首启 initdb 的慢启动。
           livenessProbe:
             exec:
-              command: ['sh', '-c', 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+              command: ['bash', '-c', 'pg_isready -h 127.0.0.1 -U postgres']
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 6
           startupProbe:
             exec:
-              command: ['sh', '-c', 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+              command: ['bash', '-c', 'pg_isready -h 127.0.0.1 -U postgres']
             periodSeconds: 5
-            failureThreshold: 60
+            failureThreshold: 120
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 1Gi }
+            requests: { cpu: 250m, memory: 1Gi }
+            limits: { memory: 4Gi }
+        # 只在 primary 上跑：副本里 pg_is_in_recovery()=t，循环等待。
+        - name: backup
+          image: timescale/timescaledb-ha:pg16.4-ts2.16.1
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: POSTGRES_PASSWORD }
+            - name: PGBACKREST_REPO1_S3_KEY
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: MINIO_ROOT_USER }
+            - name: PGBACKREST_REPO1_S3_KEY_SECRET
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: MINIO_ROOT_PASSWORD }
+          command:
+            - bash
+            - -c
+            - |
+              set -u
+              cfg=/etc/pgbackrest/pgbackrest.conf
+              until pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; do sleep 5; done
+              while true; do
+                role="$(psql -h 127.0.0.1 -U postgres -d postgres -tAc \
+                  'SELECT pg_is_in_recovery()' 2>/dev/null || true)"
+                if [ "$role" = "f" ]; then
+                  pgbackrest --stanza=lkm --config="$cfg" stanza-create || true
+                  pgbackrest --stanza=lkm --config="$cfg" backup --type=full || true
+                  pgbackrest --stanza=lkm --config="$cfg" expire || true
+                  sleep 86400
+                else
+                  sleep 60
+                fi
+              done
+          volumeMounts:
+            - name: pgbackrest
+              mountPath: /etc/pgbackrest/pgbackrest.conf
+              subPath: pgbackrest.conf
+              readOnly: true
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
       volumes:
-        - name: initdb
+        - name: bootstrap
           configMap:
-            name: postgres-initdb
+            name: postgres-bootstrap
             defaultMode: 0755
+        - name: pgbackrest
+          configMap:
+            name: postgres-backup
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -106,4 +326,18 @@ spec:
         accessModes: [ReadWriteOnce]
         resources:
           requests:
-            storage: 10Gi
+            storage: 50Gi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres

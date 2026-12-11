@@ -112,6 +112,11 @@ Linux/macOS 若尚未配置数据库，可先运行 `./scripts/start_dev_db.sh`�
 在 `LKM-service/.env` 设置相应的 `LKM_DB_*`。AUTH 服务若单独运行，还需要 `lkm_auth` 库和
 `LKM_AUTH_DB_*` 配置。生产 `docker-compose.yml` 需要完整生产环境变量，不能直接替代本地数据库准备步骤。
 
+权限点目录、角色授权与 Discord/QQ/webchat 平台账号都归 auth：目录在 `LKM-auth/auth/permissions.py`，
+授权表 `role_permissions` 与平台账号表 `platform_accounts` 也在 auth 库。业务后端不再读取自己的
+`role_permissions`，权限点随 `/api/v1/auth/internal/authz` 的 verdict 下发；bot 消息侧通过
+`/auth/internal/authz/resolve` 解析平台账号。新增权限点或默认授予只改 auth，否则两侧会漂移。
+
 ### 方式二:分别启动与桌面热重载
 
 需要分别查看进程日志或使用 Flutter 交互键时，先让根脚本准备开发环境并启动服务：

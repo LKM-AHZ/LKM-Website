@@ -215,6 +215,24 @@ $(huawei_push_block)
 $(jwt_public_block)
 YAML
 
+# ── RabbitMQ Cluster Operator 的 additional user：键名必须是 username/password。
+#    与 lkm-secrets 的 RABBITMQ_DEFAULT_USER/PASS 同值，应用侧 URL 已按同一凭据生成。
+cat <<YAML
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rabbitmq-user
+  namespace: $NS
+  labels:
+    app.kubernetes.io/part-of: lkm
+type: Opaque
+stringData:
+  username: "$(yaml_dq "$(get RABBITMQ_DEFAULT_USER lkm)")"
+  password: "$(get_dq RABBITMQ_DEFAULT_PASS)"
+YAML
+
 # ── RS256/JWKS：公钥并入 lkm-secrets（非机密，各 Pod 都要能验签）；私钥单独成
 #    Secret `lkm-jwt-signing`，**只**给 auth（签发方）。RS256-only 下密钥对为硬前置，
 #    其存在性已在文件开头校验（缺则 exit 1），故这里无条件产出。

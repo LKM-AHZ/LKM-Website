@@ -1,0 +1,39 @@
+# HA 档按 RabbitMQ 队列长度扩 worker-send（需要 KEDA CRD）。
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq-auth
+  labels:
+    app.kubernetes.io/part-of: lkm
+spec:
+  secretTargetRef:
+    - parameter: username
+      name: lkm-secrets
+      key: RABBITMQ_DEFAULT_USER
+    - parameter: password
+      name: lkm-secrets
+      key: RABBITMQ_DEFAULT_PASS
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-send
+  labels:
+    app.kubernetes.io/name: worker-send
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/part-of: lkm
+spec:
+  scaleTargetRef:
+    name: worker-send
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        host: amqp://rabbitmq.lkm.svc.cluster.local:5672/
+        queueName: lkm.send
+        mode: QueueLength
+        value: "100"
+      authenticationRef:
+        name: rabbitmq-auth

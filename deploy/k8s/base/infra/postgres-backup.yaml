@@ -1,0 +1,27 @@
+# pgBackRest：WAL 归档 + 每日全量备份到 MinIO。
+#
+# 备份由 postgres Pod 内的 `backup` sidecar 执行（只在 primary 上跑）：
+# 远程 pg1-host 需要 SSH/TLS 服务端，本栈没有配置；本地路径备份最可靠。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-backup
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+data:
+  pgbackrest.conf: |
+    [global]
+    repo1-type=s3
+    repo1-s3-endpoint=minio:9000
+    repo1-s3-bucket=lkm-backup
+    repo1-s3-region=us-east-1
+    repo1-s3-uri-style=path
+    repo1-path=/pgbackrest
+    repo1-retention-full=2
+    process-max=2
+    log-path=/tmp/pgbackrest
+
+    [lkm]
+    pg1-path=/home/postgres/pgdata/data

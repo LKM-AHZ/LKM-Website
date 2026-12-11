@@ -65,7 +65,13 @@ routes:
         count: 60
         time_window: 60
         key: remote_addr
-        policy: local
+        policy: redis
+        redis_host: __REDIS_MASTER__
+        redis_port: 6379
+        redis_database: 0
+        redis_timeout: 1000
+        # Redis 切主窗口内放行而不是 500；账号级精确限流仍在应用侧 Redis。
+        allow_degradation: true
         rejected_code: 429
       client-control:
         # 与后端 LKM_MAX_UPLOAD_BYTES 同源（render.sh 从同一 env 展开），禁两处手改
@@ -385,7 +391,13 @@ routes:
         count: 60
         time_window: 60
         key: remote_addr
-        policy: local
+        policy: redis
+        redis_host: __REDIS_MASTER__
+        redis_port: 6379
+        redis_database: 0
+        redis_timeout: 1000
+        # Redis 切主窗口内放行而不是 500。
+        allow_degradation: true
         rejected_code: 429
       proxy-rewrite:
         regex_uri: ["^__BOT_BASE_PATH__/(.*)", "/$1"]

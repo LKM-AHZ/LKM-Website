@@ -23,12 +23,15 @@ resources:
   - gateway/config.yaml
   # 有状态中间件
   - infra/postgres.yaml
+  - infra/postgres-backup.yaml
   - infra/redis.yaml
+  - ../redis-master-controller/manifests.yaml
   - infra/tinode.yaml
   - infra/pulsar.yaml
   # 通话（LiveKit）：可选组件，清单里 replicas: 0 默认不部署
   - infra/livekit.yaml
   - infra/minio.yaml
+  - infra/clamav.yaml
   - infra/clickhouse.yaml
   - infra/vector.yaml
   - infra/otel-collector.yaml
@@ -44,12 +47,18 @@ resources:
   - app/backend.yaml
   - app/auth.yaml
   - app/workers.yaml
+  - app/scaling.yaml
+  - app/migrate-jobs.yaml
   # bot 面板（可选组件：replicas 0 默认不部署，见清单顶部说明）
   - app/lkmbot.yaml
   # 网关
   - gateway/apisix.yaml
 
 configMapGenerator:
+  # Sentinel → `redis` Endpoints 控制器脚本
+  - name: redis-master-controller
+    files:
+      - controller.py=../redis-master-controller/controller.py
   # PostgreSQL 首启初始化脚本（建 AUTH 独立库 lkm_auth、建 timescaledb 扩展）
   # —— 与 compose 挂的是同一批文件
   - name: postgres-initdb
@@ -89,10 +98,12 @@ configMapGenerator:
   - name: acme-webroot-conf
     files:
       - ../../apisix/acme-webroot.conf
-  # Prometheus 抓取配置 —— 与 compose 挂的是同一文件
+  # Prometheus 抓取配置：k8s 用 headless Service 的 Pod 级发现；
+  # compose 仍用 prometheus.yml 的静态 backend:8000。
   - name: prometheus-config
     files:
-      - ../../prometheus/prometheus.yml
+      # key 保持 prometheus.yml，Prometheus 容器的 subPath 不变
+      - prometheus.yml=../../prometheus/prometheus.k8s.yml
   # 告警规则 —— 单独一个 ConfigMap：prometheus.yml 的 rule_files 会 glob 整个目录，
   # 若与抓取配置同 ConfigMap 会被一并当成规则文件加载而报错。
   # **新增规则文件必须在此逐条列出**：compose 挂的是整个目录（自动生效），k8s 这里是

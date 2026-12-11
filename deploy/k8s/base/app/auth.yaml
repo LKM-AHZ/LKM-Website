@@ -1,4 +1,4 @@
-# AUTH 独立进程（B1.1）：与 backend 同镜像、异 entrypoint，跑 auth.main。
+# AUTH 独立进程：与 backend 同镜像、异 entrypoint，跑 auth.main。
 # 对外认证面经 APISIX 反代接出；集群内 8001。
 #
 # 它同时持有 biz 库与 auth 库两条连接：auth 域自足（LKM_AUTH_DB_*，users/profiles 的真身），
@@ -28,7 +28,12 @@ metadata:
     app.kubernetes.io/component: app
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: auth
@@ -39,9 +44,17 @@ spec:
         app.kubernetes.io/component: app
         app.kubernetes.io/part-of: lkm
     spec:
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: auth
       containers:
         - name: auth
-          image: lkm-service:latest
+          image: lkm-auth:latest
           imagePullPolicy: IfNotPresent
           # 没有 limits 时一个泄漏的消费者/转换任务可以吃掉整个节点，再把同节点的
           # PG/网关一起拖下水。requests 保证调度，limits 保证爆炸半径。
@@ -52,6 +65,10 @@ spec:
           ports:
             - name: http
               containerPort: 8001
+          lifecycle:
+            preStop:
+              exec:
+                command: ['sh', '-c', 'sleep 10']
           envFrom:
             - configMapRef: { name: lkm-config }
             - configMapRef: { name: lkm-config-authdb }
@@ -90,6 +107,3 @@ spec:
                 - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/liveness', timeout=5)"
             periodSeconds: 5
             failureThreshold: 60
-          resources:
-            requests: { cpu: 150m, memory: 384Mi }
-            limits: { memory: 1Gi }

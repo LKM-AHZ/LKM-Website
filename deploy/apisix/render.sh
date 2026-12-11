@@ -14,6 +14,8 @@
 #                          k8s 的 lkm-gateway-config）
 #   __UPSTREAM_SUFFIX__    upstream 服务名后缀（compose 空 / k8s `.lkm.svc.cluster.local`）
 #   __DNS_RESOLVER__       上游 DNS（compose 127.0.0.11 / k8s CoreDNS ClusterIP）
+#   __REDIS_MASTER__       limit-count 共享计数 Redis 主端点（默认 `redis`：
+#                          compose 服务名 / k8s 由 redis-master-controller 维护的 Service）
 #
 # 本脚本同时渲染**两个**产物：apisix.yaml（路由）与 config.yaml（APISIX 自身配置）。
 # config.yaml 里只有 DNS 解析这一处随运行时变化，故也纳入同一模板展开点，
@@ -63,6 +65,8 @@ JWT_PUBLIC_KEY_FILE="${APISIX_JWT_PUBLIC_KEY_FILE:-}"
 JWT_CONSUMER="${APISIX_JWT_CONSUMER:-lkm_rs256}"
 JWT_KEY_CLAIM="${APISIX_JWT_KEY_CLAIM:-lkm}"
 JWT_COOKIE="${APISIX_JWT_COOKIE:-admin_session}"
+# 共享限流 Redis 主端点（APISIX limit-count 不认 Sentinel，指向稳定 Service/主节点）
+REDIS_MASTER="${APISIX_REDIS_MASTER:-redis}"
 # APISIX_RENDER_ONCE=1 → 只渲染一次后退出（测试用；生产默认常驻循环）
 RENDER_ONCE="${APISIX_RENDER_ONCE:-0}"
 
@@ -225,6 +229,7 @@ render_once() {
         -e "s|__BOT_MAX_BODY_SIZE__|$(esc "$BOT_MAX_BODY_SIZE")|g" \
         -e "s|__BOT_BASE_PATH__|$(esc "$BOT_BASE_PATH")|g" \
         -e "s|__UPSTREAM_SUFFIX__|$(esc "$UPSTREAM_SUFFIX")|g" \
+        -e "s|__REDIS_MASTER__|$(esc "$REDIS_MASTER")|g" \
         "$SRC" | awk -v ssl="$ssl_tmp" -v jwtc="$jwt_c_tmp" -v jwtr="$jwt_r_tmp" '
         # 与下面 JWT 两个占位一致地容忍前导空白：模板一旦被缩进，标记匹配不到就会静默少掉
         # 整个 ssls 段（HTTPS 路由没有证书），而残留占位检查对 __SSL_SECTION__ 是豁免的

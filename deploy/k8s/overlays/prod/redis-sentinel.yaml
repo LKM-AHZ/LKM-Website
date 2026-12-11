@@ -1,0 +1,51 @@
+# HA 档 Redis Sentinel 拓扑（需要 spotahome/redis-operator 的 CRD/控制器）。
+apiVersion: databases.spotahome.com/v1
+kind: RedisFailover
+metadata:
+  name: redis-core
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  sentinel:
+    replicas: 3
+  redis:
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 1Gi }
+---
+apiVersion: databases.spotahome.com/v1
+kind: RedisFailover
+metadata:
+  name: redis-cache
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  sentinel:
+    replicas: 3
+  redis:
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 1Gi }
+---
+apiVersion: databases.spotahome.com/v1
+kind: RedisFailover
+metadata:
+  name: redis-realtime
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  sentinel:
+    replicas: 3
+  redis:
+    replicas: 2
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 1Gi }

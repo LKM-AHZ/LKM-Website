@@ -44,7 +44,12 @@ metadata:
     app.kubernetes.io/component: gateway
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 1
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: apisix
@@ -55,6 +60,15 @@ spec:
         app.kubernetes.io/component: gateway
         app.kubernetes.io/part-of: lkm
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: apisix
+                topologyKey: kubernetes.io/hostname
       initContainers:
         # 渲染一次，保证 apisix 主容器启动时 config.yaml / apisix.yaml 已存在且已展开占位
         - name: apisix-render-init
@@ -279,3 +293,17 @@ spec:
         # certbot 写入挑战文件的共享位置（由外部 certbot Job 或 cert-manager 填充）
         - name: www
           emptyDir: {}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: apisix
+  labels:
+    app.kubernetes.io/name: apisix
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/part-of: lkm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apisix

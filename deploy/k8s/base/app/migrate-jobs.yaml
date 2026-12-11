@@ -1,0 +1,74 @@
+# 迁移 Job：auth 链先执行，业务链后执行；两者成功后应用才滚动。
+# 应用侧 LKM_MIGRATE_ON_START=false，只校验 alembic_version == head。
+# Job spec 不可变：每次发布前先 `kubectl -n lkm delete job migrate-auth migrate-biz --ignore-not-found`。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-auth
+  labels:
+    app.kubernetes.io/name: migrate-auth
+    app.kubernetes.io/component: app
+    app.kubernetes.io/part-of: lkm
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate-auth
+        app.kubernetes.io/part-of: lkm
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate-auth
+          image: lkm-auth:latest
+          imagePullPolicy: IfNotPresent
+          command: ['python', '-m', 'auth.db.migrate']
+          env:
+            - name: LKM_USE_ALEMBIC
+              value: "true"
+            - name: LKM_MIGRATE_ON_START
+              value: "true"
+          envFrom:
+            - configMapRef: { name: lkm-config }
+            - configMapRef: { name: lkm-config-authdb }
+            - secretRef: { name: lkm-secrets }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-biz
+  labels:
+    app.kubernetes.io/name: migrate-biz
+    app.kubernetes.io/component: app
+    app.kubernetes.io/part-of: lkm
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate-biz
+        app.kubernetes.io/part-of: lkm
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate-biz
+          image: lkm-service:latest
+          imagePullPolicy: IfNotPresent
+          command: ['python', '-m', 'app.db.migrate']
+          env:
+            - name: LKM_USE_ALEMBIC
+              value: "true"
+            - name: LKM_MIGRATE_ON_START
+              value: "true"
+          envFrom:
+            - configMapRef: { name: lkm-config }
+            - configMapRef: { name: lkm-config-authdb }
+            - secretRef: { name: lkm-secrets }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }

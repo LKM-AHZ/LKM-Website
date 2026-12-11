@@ -6,6 +6,8 @@ metadata:
   name: apisix
 spec:
   type: NodePort
+  # 保真实客户端 IP：不做 kube-proxy SNAT
+  externalTrafficPolicy: Local
   ports:
     - name: http
       port: 80

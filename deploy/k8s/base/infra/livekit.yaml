@@ -1,4 +1,10 @@
-# LiveKit：聊天通话的 WebRTC SFU（可选组件，replicas: 0 默认不部署）。
+# LiveKit：聊天通话的 WebRTC SFU（已确认在零停机 SLA 内，HA 档启用）。
+#
+# base 保持 replicas: 0（1 节点/kind 不部署）；prod overlay 的 patch-livekit-ha.yaml
+# 把它拉到 2 副本。多节点：2 副本 + Redis 协调（deploy/livekit/livekit.yaml 的 redis.address）。
+# hostNetwork 让每节点直接提供 7880/7881/7882，ICE 用节点 IP；required 反亲和
+# 保证两个副本不抢同一节点的端口。对外入口需 LB/NodePort 放行 TCP 7880/7881
+# 与 UDP 7882。
 #
 # 与 compose 的 livekit 服务同构，共用 deploy/livekit/livekit.yaml 配置文件。
 # 启用前：
@@ -17,6 +23,8 @@ metadata:
     app.kubernetes.io/component: infra
     app.kubernetes.io/part-of: lkm
 spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
   selector:
     app.kubernetes.io/name: livekit
   ports:
@@ -40,8 +48,12 @@ metadata:
     app.kubernetes.io/component: infra
     app.kubernetes.io/part-of: lkm
 spec:
-  # 可选组件：默认 0 副本；启用方式见文件头。
   replicas: 0
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: livekit
@@ -52,6 +64,15 @@ spec:
         app.kubernetes.io/component: infra
         app.kubernetes.io/part-of: lkm
     spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: livekit
+              topologyKey: kubernetes.io/hostname
       containers:
         - name: livekit
           image: livekit/livekit-server:latest
@@ -93,3 +114,17 @@ spec:
         - name: config
           configMap:
             name: livekit-config
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: livekit
+  labels:
+    app.kubernetes.io/name: livekit
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: livekit
