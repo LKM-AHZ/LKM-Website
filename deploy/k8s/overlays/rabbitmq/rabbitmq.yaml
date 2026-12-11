@@ -2,7 +2,7 @@
 #
 # 前置：集群需安装 rabbitmq.com/v1beta1 CRD 与 rabbitmq-cluster-operator。
 # 应用队列已声明 x-queue-type=quorum（app/bus/transports/rabbitmq.py），
-# 3 节点下单节点故障不丢消息。
+# quorum 的容错需真实三节点演练，不能只由副本数字推断。
 apiVersion: rabbitmq.com/v1beta1
 kind: RabbitmqCluster
 metadata:
@@ -17,15 +17,23 @@ spec:
     type: ClusterIP
   persistence:
     storage: 5Gi
+    storageClassName: longhorn
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
+    requests: { cpu: 250m, memory: 2Gi }
     limits: { memory: 2Gi }
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+  secretBackend:
+    externalSecret:
+      name: rabbitmq-user
   rabbitmq:
-    additionalUsers:
-      # 键名必须是 username/password，由 gen-secret.sh 生成。
-      - secretName: rabbitmq-user
     additionalConfig: |
-      queue_master_locator = min-masters
+      default_queue_type = quorum
       cluster_partition_handling = pause_minority
 ---
 apiVersion: policy/v1

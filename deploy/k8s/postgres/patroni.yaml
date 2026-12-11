@@ -1,0 +1,56 @@
+scope: lkm
+namespace: /service
+kubernetes:
+  namespace: lkm
+  labels:
+    app.kubernetes.io/name: postgres
+  scope_label: cluster-name
+  role_label: role
+  leader_label_value: master
+  use_endpoints: true
+  ports:
+    - name: postgres
+      port: 5432
+restapi:
+  listen: 0.0.0.0:8008
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    synchronous_mode: true
+    synchronous_mode_strict: true
+    synchronous_node_count: 1
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        wal_level: replica
+        max_wal_senders: 10
+        max_replication_slots: 10
+        max_connections: 500
+        shared_preload_libraries: timescaledb
+        password_encryption: scram-sha-256
+        archive_mode: 'on'
+        archive_timeout: 60s
+        archive_command: pgbackrest --stanza=lkm --config=/etc/pgbackrest/pgbackrest.conf archive-push %p
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+    - auth-host: scram-sha-256
+    - auth-local: trust
+  post_bootstrap: /bin/bash /etc/patroni/post_bootstrap.sh
+postgresql:
+  listen: 0.0.0.0:5432
+  data_dir: /home/postgres/pgdata/data
+  pgpass: /tmp/lkm-pgpass
+  use_unix_socket: true
+  parameters:
+    unix_socket_directories: /var/run/postgresql
+  pg_hba:
+    - local all all trust
+    - local replication replicator trust
+    - host replication replicator 0.0.0.0/0 scram-sha-256
+    - host replication replicator ::/0 scram-sha-256
+    - host all all 0.0.0.0/0 scram-sha-256
+    - host all all ::/0 scram-sha-256

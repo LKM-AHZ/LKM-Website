@@ -95,6 +95,21 @@ done
 PG_USER="$(get POSTGRES_USER lkm)"
 MINIO_USER="$(get MINIO_ROOT_USER lkmadmin)"
 
+# python3 仅用标准库。先验证后输出，防止半份凭据被管道 apply。
+RABBITMQ_USER="$(get RABBITMQ_DEFAULT_USER lkm)"
+RABBITMQ_PASSWORD="$(get RABBITMQ_DEFAULT_PASS)"
+RABBITMQ_URL="$(get LKM_RABBITMQ_URL)"
+MESSAGE_BUS="$(get LKM_MESSAGE_BUS pulsar)"
+rabbitmq_credentials() {
+    LKM_K8S_RABBITMQ_NAMESPACE="$NS" \
+    LKM_K8S_RABBITMQ_USER="$RABBITMQ_USER" \
+    LKM_K8S_RABBITMQ_PASSWORD="$RABBITMQ_PASSWORD" \
+    LKM_K8S_RABBITMQ_URL="$RABBITMQ_URL" \
+    LKM_K8S_MESSAGE_BUS="$MESSAGE_BUS" \
+        python3 "$ROOT/deploy/k8s/rabbitmq_credentials.py" "$1"
+}
+rabbitmq_credentials validate
+
 # RS256 密钥 PEM（由 deploy/jwt/gen-keys.sh 生成；可用 *_PATH 覆盖）。
 JWT_PUB_FILE="${JWT_PUBLIC_KEY_PATH:-$ROOT/deploy/jwt/keys/jwt-public.pem}"
 JWT_PRIV_FILE="${JWT_PRIVATE_KEY_PATH:-$ROOT/deploy/jwt/keys/jwt-private.pem}"
@@ -186,9 +201,7 @@ stringData:
   LKM_S3_ACCESS_KEY: "$(yaml_dq "$MINIO_USER")"
   LKM_S3_SECRET_KEY: "$(get_dq MINIO_ROOT_PASSWORD)"
   # RabbitMQ overlay 专用；默认空值不影响 Pulsar base。
-  RABBITMQ_DEFAULT_USER: "$(get_dq RABBITMQ_DEFAULT_USER lkm)"
-  RABBITMQ_DEFAULT_PASS: "$(get_dq RABBITMQ_DEFAULT_PASS)"
-  LKM_RABBITMQ_URL: "$(get_dq LKM_RABBITMQ_URL)"
+$(rabbitmq_credentials application)
   # 检索引擎：未配则不出值，search.yaml 的 secretKeyRef 是 optional=true
   SEARCH_MEILI_API_KEY: "$(get_dq LKM_SEARCH_MEILI_API_KEY)"
   CLICKHOUSE_USER: "$(get_dq CLICKHOUSE_USER lkm)"
@@ -215,23 +228,9 @@ $(huawei_push_block)
 $(jwt_public_block)
 YAML
 
-# ── RabbitMQ Cluster Operator 的 additional user：键名必须是 username/password。
-#    与 lkm-secrets 的 RABBITMQ_DEFAULT_USER/PASS 同值，应用侧 URL 已按同一凭据生成。
-cat <<YAML
-
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: rabbitmq-user
-  namespace: $NS
-  labels:
-    app.kubernetes.io/part-of: lkm
-type: Opaque
-stringData:
-  username: "$(yaml_dq "$(get RABBITMQ_DEFAULT_USER lkm)")"
-  password: "$(get_dq RABBITMQ_DEFAULT_PASS)"
-YAML
+# ── externalSecret 需要同源 username/password/default_user.conf。
+#    无 RabbitMQ 凭据时不输出此 Secret，Pulsar/kind 不需要它。
+rabbitmq_credentials operator
 
 # ── RS256/JWKS：公钥并入 lkm-secrets（非机密，各 Pod 都要能验签）；私钥单独成
 #    Secret `lkm-jwt-signing`，**只**给 auth（签发方）。RS256-only 下密钥对为硬前置，

@@ -60,6 +60,7 @@ spec:
         app.kubernetes.io/component: gateway
         app.kubernetes.io/part-of: lkm
     spec:
+      terminationGracePeriodSeconds: 60
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -75,6 +76,8 @@ spec:
           image: alpine:3.19
           imagePullPolicy: IfNotPresent
           command: ['sh', '/src/render.sh']
+          envFrom:
+            - configMapRef: { name: lkm-gateway-config }
           env:
             - name: APISIX_RENDER_ONCE
               value: "1"
@@ -113,11 +116,13 @@ spec:
               mountPath: /etc/letsencrypt/live
               readOnly: true
       containers:
-        # 常驻 sidecar：每 6h 重渲染（拾取证书轮换 + 刷新 upstream DNS 解析）
+        # 常驻 sidecar：观察投影证书变化，并保留 6h 周期刷新。
         - name: apisix-render
           image: alpine:3.19
           imagePullPolicy: IfNotPresent
           command: ['sh', '/src/render.sh']
+          envFrom:
+            - configMapRef: { name: lkm-gateway-config }
           env:
             - name: APISIX_COMMUNITY_DOMAINS
               valueFrom:
@@ -156,6 +161,10 @@ spec:
         - name: apisix
           image: apache/apisix:3.9.0-debian
           imagePullPolicy: IfNotPresent
+          lifecycle:
+            preStop:
+              exec:
+                command: ['bash', '-c', 'sleep 10; apisix quit']
           ports:
             - name: http
               containerPort: 9080

@@ -13,6 +13,12 @@ alerting:
         - targets: ["alertmanager.lkm.svc.cluster.local:9093"]
 
 scrape_configs:
+  - job_name: lkm-postgres-backup
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["postgres-headless.lkm.svc.cluster.local"]
+        type: A
+        port: 9790
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]

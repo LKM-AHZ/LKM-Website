@@ -699,6 +699,13 @@ schema 已变化时先确认旧镜像兼容；需要恢复数据时按下面的�
 `kubectl apply` 会绕过这一顺序。迁移须兼容滚动期间仍在运行的旧版本。
 本地 kind 脚本封装了部署步骤。
 
+当前 Kubernetes 实现已增加显式 Patroni 入口、三节点九盘 MinIO、独立备份 TLS、
+LiveKit Sentinel 与网关证书监听。手工部署还需创建 `lkm-minio-backup-tls`，
+可使用 `deploy/k8s/gen-backup-tls.sh`。可选 `rabbitmq-tls` 入口由 cert-manager
+管理公网与备份证书，依赖已配置的公网 ClusterIssuer。
+旧数据库入口、原 MinIO headless 服务/六盘 pool 和存储类变更均需单独规划迁移，
+不能直接覆盖旧数据目录。操作说明和未验证项见上述 Kubernetes 部署说明。
+
 ```sh
 sh deploy/k8s/overlays/kind/setup.sh
 ```

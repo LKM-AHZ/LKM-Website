@@ -1,0 +1,8 @@
+# Apply after the site-specific production overlay. The public ClusterIssuer
+# must already be configured for this site's ACME DNS/HTTP challenge method.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - certificates.yaml
+patches:
+  - path: gateway-secret.yaml

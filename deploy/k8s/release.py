@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
+import copy
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -14,10 +18,28 @@ from pathlib import Path
 
 import yaml
 
+if __package__:
+    from .rabbitmq_credentials import build_credentials
+    from . import readiness
+    from . import release_control as control
+else:
+    from rabbitmq_credentials import build_credentials
+    import readiness
+    import release_control as control
+
 OVERLAYS = Path(__file__).resolve().parent / "overlays"
 KUBECTL = os.environ.get("KUBECTL", "kubectl")
 MIGRATIONS = ("migrate-auth", "migrate-biz")
-LOCK = "lkm-release-lock"
+INIT_JOBS = ("minio-init",)
+LOCK = control.LOCK
+
+
+class ReleaseInterrupted(KeyboardInterrupt):
+    """Terminate the local publisher while preserving remote migration Jobs."""
+
+
+def terminate(_signum: int, _frame: object) -> None:
+    raise ReleaseInterrupted
 
 
 @cache
@@ -35,7 +57,9 @@ def kubectl(*args: str, data: dict | None = None) -> str:
         check=True,
         text=True,
         input=json.dumps(data) if data else None,
-        stdout=subprocess.PIPE if args[0] == "get" else None,
+        stdout=subprocess.PIPE if (
+            args[0] == "get" or "--raw" in args or ("-o" in args and "json" in args)
+        ) else None,
     )
     return result.stdout or ""
 
@@ -96,12 +120,21 @@ def job_state(job: dict) -> str:
     return "Pending"
 
 
-def wait_job(name: str) -> None:
+def wait_job(name: str, *, uid: str) -> None:
     print(f"等待 Job {name}", flush=True)
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
+        control.check()
         raw = kubectl("get", f"job/{name}", "-o", "json", "--request-timeout=15s")
-        state = job_state(json.loads(raw))
+        job = json.loads(raw)
+        if job["metadata"].get("uid") != uid:
+            raise RuntimeError(f"{name} 已被替换，拒绝接受其他 Job 的结果")
+        if job["metadata"].get("deletionTimestamp"):
+            raise RuntimeError(f"{name} 正在被删除，已停止发布")
+        session = control.CURRENT.get()
+        if session and job["metadata"].get("annotations", {}).get(control.OWNER) != session.owner:
+            raise RuntimeError(f"{name} 的发布所有权发生变化，已停止发布")
+        state = job_state(job)
         if state == "Complete":
             return
         if state == "Failed":
@@ -110,30 +143,340 @@ def wait_job(name: str) -> None:
     raise RuntimeError(f"{name} 等待超时，已停止发布")
 
 
-def previous_jobs() -> set[str]:
+def previous_jobs() -> dict[str, str]:
     # 检查两条链后再做变更，避免上次超时退出时仍有迁移在跑。
-    finished = set()
-    for name in MIGRATIONS:
+    finished = {}
+    for name in (*INIT_JOBS, *MIGRATIONS):
         raw = kubectl("get", f"job/{name}", "--ignore-not-found", "-o", "json")
         if not raw:
             continue
         job = json.loads(raw)
         labels = job["metadata"].get("labels", {})
-        if labels.get("app.kubernetes.io/part-of") != "lkm" or job_state(job) == "Pending":
+        if (
+            labels.get("app.kubernetes.io/part-of") != "lkm" or job_state(job) == "Pending"
+            or job["metadata"].get("deletionTimestamp") or not job["metadata"].get("uid")
+        ):
             raise RuntimeError(f"{name} 尚未结束或不属于 lkm，拒绝替换")
-        finished.add(name)
+        finished[name] = job["metadata"]["uid"]
     return finished
 
 
 def apply(resources: list[dict]) -> None:
     payload = {"apiVersion": "v1", "kind": "List", "items": resources}
-    kubectl("apply", "-f", "-", data=payload)
+    control.require().write("apply", "-f", "-", data=payload)
+
+
+def delete_finished_job(name: str, uid: str) -> None:
+    control.require().check()
+    current = read_resource("job", name)
+    if current is None:
+        return  # The previous completed Job may have expired through its TTL.
+    meta = current["metadata"]
+    if (
+        meta.get("uid") != uid
+        or meta.get("labels", {}).get("app.kubernetes.io/part-of") != "lkm"
+        or job_state(current) == "Pending"
+    ):
+        raise RuntimeError(f"{name} 在发布准备后发生变化，拒绝删除")
+    try:
+        control.delete_uid(control.require().write, "jobs", name, uid)
+    except subprocess.CalledProcessError as original:
+        try:
+            gone = read_resource("job", name) is None
+        except subprocess.CalledProcessError:
+            raise original
+        if gone:
+            return
+        raise
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        control.check()
+        current = read_resource("job", name)
+        if current is None:
+            return
+        if current["metadata"].get("uid") != uid:
+            raise RuntimeError(f"{name} 删除期间被其他 Job 替换，已停止发布")
+        time.sleep(2)
+    raise RuntimeError(f"{name} 的旧 Job/Pod 尚未清理完毕，已停止发布")
+
+
+def run_job(job: dict, previous_uid: str | None) -> None:
+    session = control.require()
+    name = job["metadata"]["name"]
+    if previous_uid:
+        delete_finished_job(name, previous_uid)
+    desired = copy.deepcopy(job)
+    desired["metadata"].setdefault("annotations", {})[control.OWNER] = session.owner
+    desired["spec"]["template"].setdefault("metadata", {}).setdefault("annotations", {})[
+        control.OWNER
+    ] = session.owner
+    raw = session.write("create", "-f", "-", "-o", "json", data=desired)
+    uid = json.loads(raw).get("metadata", {}).get("uid")
+    if not uid:
+        raise RuntimeError(f"{name} 创建结果缺少 UID，保留现场并停止发布")
+    wait_job(name, uid=uid)
+
+
+def ensure_redis_storage(infra: list[dict]) -> None:
+    """Operator 无法给现有 emptyDir StatefulSet 原地增加卷声明模板。"""
+    for item in infra:
+        if item["kind"] != "RedisFailover":
+            continue
+        claim = item["spec"]["redis"].get("storage", {}).get("persistentVolumeClaim")
+        if not claim:
+            continue
+        name = "rfr-" + item["metadata"]["name"]
+        raw = kubectl("get", f"statefulset/{name}", "--ignore-not-found", "-o", "json")
+        if not raw:
+            continue
+        current = json.loads(raw)
+        templates = current.get("spec", {}).get("volumeClaimTemplates", [])
+        existing = next((c for c in templates
+                         if c["metadata"]["name"] == claim["metadata"]["name"]), None)
+        if existing is None:
+            raise RuntimeError(
+                f"{name} 的现有卷模板与目标 PVC 不一致，无法原地添加或重命名。"
+                "请先按 deploy/k8s/README.md 迁移 Redis 数据，再重新发布"
+            )
+        # StorageClass 与访问模式同样不能通过更新 CR 原地替换。
+        for key in ("storageClassName", "accessModes"):
+            if claim["spec"].get(key) != existing["spec"].get(key):
+                raise RuntimeError(
+                    f"{name} 的 PVC {key} 与目标不一致，请先迁移存储再重新发布"
+                )
+        desired_size = claim["spec"]["resources"]["requests"]["storage"]
+        current_size = existing["spec"]["resources"]["requests"]["storage"]
+        if current_size != desired_size:
+            raise RuntimeError(
+                f"{name} 的卷容量模板发生变化，请单独规划 PVC 扩容和模板更新再发布"
+            )
+
+
+def read_resource(kind: str, name: str) -> dict | None:
+    raw = kubectl(
+        "get", f"{kind}/{name}", "--ignore-not-found", "-o", "json", "--request-timeout=15s"
+    )
+    return json.loads(raw) if raw else None
+
+
+def read_secret(name: str) -> dict[str, str]:
+    resource = read_resource("secret", name)
+    if resource is None:
+        raise RuntimeError(f"缺少 Secret {name}，请先生成并提交凭据")
+    try:
+        return {
+            key: base64.b64decode(value, validate=True).decode("utf-8")
+            for key, value in resource.get("data", {}).items()
+            if key in {
+                "username", "password", "default_user.conf",
+                "RABBITMQ_DEFAULT_USER", "RABBITMQ_DEFAULT_PASS", "LKM_RABBITMQ_URL",
+                "LKM_LIVEKIT_API_KEY", "LKM_LIVEKIT_API_SECRET", "LIVEKIT_KEYS",
+            }
+        }
+    except (binascii.Error, UnicodeError, ValueError, TypeError):
+        raise RuntimeError(f"Secret {name} 的 RabbitMQ 凭据编码无效") from None
+
+
+def ensure_rabbitmq(infra: list[dict]) -> None:
+    """在变更工作负载前确保 broker、应用和 KEDA 使用同源凭据。"""
+    for item in infra:
+        if item["kind"] != "RabbitmqCluster":
+            continue
+        name, spec = item["metadata"]["name"], item["spec"]
+        secret_name = spec.get("secretBackend", {}).get("externalSecret", {}).get("name")
+        if not secret_name:
+            raise RuntimeError(f"{name} 必须配置 externalSecret")
+        app = read_secret("lkm-secrets")
+        try:
+            values = build_credentials(
+                app.get("RABBITMQ_DEFAULT_USER", ""),
+                app.get("RABBITMQ_DEFAULT_PASS", ""),
+                app.get("LKM_RABBITMQ_URL", ""), required=True,
+            )
+            if not app.get("LKM_RABBITMQ_URL"):
+                raise ValueError("应用 Secret 中缺少 LKM_RABBITMQ_URL")
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from None
+        broker = read_secret(secret_name)
+        expected = {
+            "username": values["username"], "password": values["password"],
+            "default_user.conf": values["config"],
+        }
+        if any(broker.get(k) != v for k, v in expected.items()):
+            raise RuntimeError(f"{secret_name} 与 lkm-secrets 的 RabbitMQ 凭据不一致")
+        current = read_resource("rabbitmqcluster", name)
+        backend = current.get("spec", {}).get("secretBackend", {}) if current else {}
+        if current and (
+            backend.get("externalSecret", {}).get("name") != secret_name
+            or backend.get("vault")
+        ):
+            raise RuntimeError(
+                f"{name} 已存在且使用其他凭据来源，请先迁移 broker 用户后再发布"
+            )
+        statefulset = read_resource("statefulset", f"{name}-server")
+        if statefulset:
+            claims = statefulset.get("spec", {}).get("volumeClaimTemplates", [])
+            claim = next((c for c in claims if c["metadata"]["name"] == "persistence"), None)
+            if claim is None or claim["spec"].get("storageClassName") != spec[
+                "persistence"
+            ].get("storageClassName"):
+                raise RuntimeError(f"{name} 的现有存储类不匹配，请先迁移 RabbitMQ 数据")
+
+
+def ensure_stateful_transitions(infra: list[dict]) -> None:
+    for desired in infra:
+        name = desired["metadata"]["name"]
+        if desired["kind"] != "StatefulSet" or name not in {"postgres", "minio"}:
+            continue
+        live = read_resource("statefulset", name)
+        if not live:
+            continue
+        if live["spec"]["serviceName"] != desired["spec"]["serviceName"]:
+            raise RuntimeError(f"{name} 的节点发现服务发生变化，请先迁移 StatefulSet")
+        if name == "postgres":
+            containers = live["spec"]["template"]["spec"]["containers"]
+            main = next(c for c in containers if c["name"] == "postgres")
+            if main.get("command") != ["python3", "/etc/patroni/start.py"]:
+                raise RuntimeError("现有 PostgreSQL 尚未使用显式 Patroni 入口，请先规划接管或恢复")
+        templates = {c["metadata"]["name"]: c for c in live["spec"].get("volumeClaimTemplates", [])}
+        for claim in desired["spec"]["volumeClaimTemplates"]:
+            previous = templates.get(claim["metadata"]["name"])
+            if previous is None:
+                raise RuntimeError(f"{name} 的卷模板发生变化，请先迁移数据卷")
+            storage = claim["spec"].get("storageClassName")
+            if storage and previous["spec"].get("storageClassName") != storage:
+                raise RuntimeError(f"{name} 的存储类发生变化，请先迁移数据卷")
+    for desired in infra:
+        if desired["kind"] == "Service" and desired["metadata"]["name"] == "minio":
+            live = read_resource("service", "minio")
+            if live and live["spec"].get("clusterIP") == "None":
+                raise RuntimeError("旧 minio 为 headless Service，请先规划节点 DNS 和客户端服务迁移")
+
+
+def ensure_livekit(infra: list[dict]) -> None:
+    enabled = any(
+        r["kind"] == "Deployment" and r["metadata"]["name"] == "livekit"
+        and r["spec"].get("replicas", 1) > 0 for r in infra
+    )
+    if not enabled:
+        return
+    secret = read_secret("lkm-secrets")
+    key, value = secret.get("LKM_LIVEKIT_API_KEY", ""), secret.get("LKM_LIVEKIT_API_SECRET", "")
+    if not key or len(value) < 32 or any(c.isspace() or c == ":" for c in key):
+        raise RuntimeError("LiveKit 已启用，需要有效 API key 和至少 32 字符的 API secret")
+    if secret.get("LIVEKIT_KEYS") != f"{key}: {value}":
+        raise RuntimeError("LIVEKIT_KEYS 与 backend 的 LiveKit API 凭据不一致")
+
+
+def ensure_shared_volume(docs: list[dict]) -> None:
+    for desired in docs:
+        if desired["kind"] != "PersistentVolumeClaim" or desired["metadata"]["name"] != "lkm-backend-data":
+            continue
+        current = read_resource("pvc", "lkm-backend-data")
+        if not current:
+            return
+        target, live = desired["spec"], current["spec"]
+        for field in ("accessModes", "storageClassName"):
+            if field in target and target[field] != live.get(field):
+                raise RuntimeError("backend 共享卷模式或存储类发生变化，请先迁移博客及文件数据")
+
+
+def release_report() -> dict:
+    lock = read_resource("configmap", LOCK)
+    current = None
+    if lock:
+        current = {
+            "uid": lock["metadata"].get("uid"),
+            "resourceVersion": lock["metadata"].get("resourceVersion"),
+            "deleting": bool(lock["metadata"].get("deletionTimestamp")),
+            **{key: lock.get("data", {}).get(key) for key in (
+                "owner", "overlay", "phase", "pid", "hostname", "startedAt",
+            )},
+        }
+    jobs = []
+    for name in (*INIT_JOBS, *MIGRATIONS):
+        job = read_resource("job", name)
+        if job is None:
+            jobs.append({"name": name, "state": "Absent"})
+            continue
+        meta, status = job["metadata"], job.get("status", {})
+        jobs.append({
+            "name": name, "uid": meta.get("uid"), "state": job_state(job),
+            "owner": meta.get("annotations", {}).get(control.OWNER),
+            "deleting": bool(meta.get("deletionTimestamp")),
+            "startedAt": status.get("startTime"), "completedAt": status.get("completionTime"),
+            "active": status.get("active", 0), "failed": status.get("failed", 0),
+        })
+    return {"context": context(), "namespace": control.NAMESPACE, "lock": current, "jobs": jobs}
+
+
+def wait_workloads(targets: list[readiness.Target], *, timeout: int = 600) -> None:
+    pending = {target.ref: target for target in targets}
+    deadline = time.monotonic() + timeout
+    while pending and time.monotonic() < deadline:
+        control.check()
+        for ref, target in list(pending.items()):
+            resource = read_resource(target.kind.lower(), target.name)
+            if readiness.ready(resource, target):
+                print(f"就绪 {ref}", flush=True)
+                del pending[ref]
+        if pending:
+            time.sleep(3)
+    if pending:
+        raise RuntimeError("等待本次配置就绪超时: " + ", ".join(pending))
+
+
+def wait_certificates(infra: list[dict]) -> None:
+    pending = {r["metadata"]["name"] for r in infra if r["kind"] == "Certificate"}
+    deadline = time.monotonic() + 900
+    while pending and time.monotonic() < deadline:
+        control.check()
+        for name in list(pending):
+            if readiness.certificate_ready(read_resource("certificate", name)):
+                print(f"证书就绪 {name}", flush=True)
+                pending.remove(name)
+        if pending:
+            time.sleep(3)
+    if pending:
+        raise RuntimeError("等待证书签发超时: " + ", ".join(sorted(pending)))
+
+
+def wait_dependencies(infra: list[dict], targets: list[readiness.Target]) -> None:
+    wait_certificates(infra)
+    critical = {"postgres", "minio", "redis", "pulsar", "clamav", "livekit", "redis-master-controller"}
+    for resource in infra:
+        name = resource["metadata"]["name"]
+        if resource["kind"] == "RedisFailover":
+            critical.update((f"rfr-{name}", f"rfs-{name}"))
+        elif resource["kind"] == "RabbitmqCluster":
+            critical.add(f"{name}-server")
+    wait_workloads([t for t in targets if t.name in critical], timeout=1800)
 
 
 def deploy(docs: list[dict], *, overlay: str, preview: bool = False) -> None:
+    docs = copy.deepcopy(docs)
     infra, jobs, apps = split(docs)
+    init_jobs = {
+        r["metadata"]["name"]: r for r in infra
+        if r["kind"] == "Job" and r["metadata"]["name"] in INIT_JOBS
+    }
+    count_init = sum(
+        1 for r in infra if r["kind"] == "Job" and r["metadata"]["name"] in INIT_JOBS
+    )
+    if count_init != len(init_jobs):
+        raise ValueError("重复的初始化 Job")
+    if set(init_jobs) != set(INIT_JOBS):
+        raise ValueError("清单必须包含 minio-init Job")
+    infra = [r for r in infra if not (
+        r["kind"] == "Job" and r["metadata"]["name"] in INIT_JOBS
+    )]
     prepare_apps(apps, jobs, local=overlay == "kind" and not preview)
-    print(f"{overlay} 依赖 {len(infra)} 项 → migrate-auth → migrate-biz → 应用 {len(apps)} 项")
+    infra_targets = readiness.prepare(infra)
+    app_targets = readiness.prepare(apps)
+    print(
+        f"{overlay} 依赖 {len(infra)} 项就绪 → minio-init → "
+        f"migrate-auth → migrate-biz → 应用 {len(apps)} 项"
+    )
     for name in MIGRATIONS:
         ref = image(jobs[name])
         print(f"{name} 使用 {ref}", flush=True)
@@ -145,34 +488,48 @@ def deploy(docs: list[dict], *, overlay: str, preview: bool = False) -> None:
     if preview:
         return
 
-    # create 原子互斥。获取失败时不可执行 finally，以免释放另一个发布的锁。
-    kubectl("create", "configmap", LOCK, "--from-literal=owner=release.py")
-    try:
+    with control.hold(kubectl, overlay) as session:
         finished = previous_jobs()
+        ensure_redis_storage(infra)
+        ensure_rabbitmq(infra)
+        ensure_stateful_transitions(infra)
+        ensure_livekit(infra)
+        ensure_shared_volume(docs)
+        if overlay == "kind":
+            # 旧版 base 曾把 Sentinel 控制器带入 kind。先停掉旧写入方，
+            # 再让 selector Service 交回 Kubernetes 自动维护 Endpoints。
+            session.write(
+                "delete", "deployment",
+                "--selector=app.kubernetes.io/name=redis-master-controller,"
+                "app.kubernetes.io/part-of=lkm",
+                "--ignore-not-found", "--wait", "--timeout=2m",
+            )
+        session.phase("infrastructure")
         apply(infra)
-        kubectl("rollout", "status", "statefulset/postgres", "--timeout=10m")
-        wait_job("minio-init")
+        wait_dependencies(infra, infra_targets)
+        for name in INIT_JOBS:
+            session.phase("init:" + name)
+            run_job(init_jobs[name], finished.get(name))
         for name in MIGRATIONS:
-            if name in finished:
-                kubectl(
-                    "delete", f"job/{name}", "--ignore-not-found", "--wait", "--timeout=2m"
-                )
-            kubectl("create", "-f", "-", data=jobs[name])
-            wait_job(name)
+            session.phase("migration:" + name)
+            run_job(jobs[name], finished.get(name))
+        session.phase("applications")
         apply(apps)
-        for item in docs:
-            if item["kind"] == "Deployment":
-                target = "deployment/" + item["metadata"]["name"]
-                kubectl("rollout", "status", target, "--timeout=10m")
-    finally:
-        kubectl("delete", "configmap", LOCK)
+        wait_workloads(app_targets)
+        wait_workloads([t for t in infra_targets if t.kind == "Deployment"])
+        session.phase("complete")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("overlay", choices=("kind", "prod", "rabbitmq"))
-    parser.add_argument("--apply", action="store_true", help="发布到当前 kubectl 上下文")
+    parser.add_argument("overlay", choices=("kind", "prod", "rabbitmq", "rabbitmq-tls"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="发布到当前 kubectl 上下文")
+    mode.add_argument("--status", action="store_true", help="只读取发布锁和初始化/迁移 Job 状态")
     args = parser.parse_args()
+    if args.status:
+        print(json.dumps(release_report(), ensure_ascii=False, indent=2))
+        return
     raw = subprocess.check_output([
         KUBECTL, "kustomize", str(OVERLAYS / args.overlay),
         "--load-restrictor", "LoadRestrictionsNone",
@@ -182,7 +539,14 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     try:
         main()
+    except ReleaseInterrupted:
+        print("收到终止信号，已停止本地发布；集群中的 Job 可能仍在运行", file=sys.stderr)
+        sys.exit(143)
+    except KeyboardInterrupt:
+        print("发布已中断；集群中的 Job 可能仍在运行", file=sys.stderr)
+        sys.exit(130)
     except (RuntimeError, ValueError, subprocess.CalledProcessError, yaml.YAMLError) as exc:
         sys.exit(str(exc))

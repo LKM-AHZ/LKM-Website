@@ -1,0 +1,16 @@
+# Kubernetes HA Redis settings; the remaining behavior follows deploy/livekit/livekit.yaml.
+port: 7880
+redis:
+  sentinel_master_name: mymaster
+  sentinel_addresses:
+    - rfs-redis-core:26379
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: true
+logging:
+  level: info
+  json: false
+room:
+  empty_timeout: 300
+  departure_timeout: 20

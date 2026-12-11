@@ -1,4 +1,7 @@
-# HA 档 Redis Sentinel 拓扑（需要 spotahome/redis-operator 的 CRD/控制器）。
+# HA 档 Redis Sentinel 拓扑，字段以 spotahome/redis-operator v1.2.4 为基线。
+# 每套 Redis 数据副本相互分离，三个 Sentinel 各占一个节点；不同套可共用节点。
+# Longhorn 需提前安装。使用 Ceph RBD 等网络块存储时，修改三处 storageClassName。
+# 已存在的 emptyDir StatefulSet 不能原地增加 PVC，升级步骤见 ../../README.md。
 apiVersion: databases.spotahome.com/v1
 kind: RedisFailover
 metadata:
@@ -10,8 +13,47 @@ metadata:
 spec:
   sentinel:
     replicas: 3
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 128Mi }
+    customConfig:
+      - down-after-milliseconds 5000
+      - failover-timeout 60000
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                redisfailovers.databases.spotahome.com/name: redis-core
+                app.kubernetes.io/component: sentinel
   redis:
     replicas: 2
+    terminationGracePeriod: 120
+    customConfig:
+      - appendonly yes
+      - appendfsync everysec
+      - maxmemory 512mb
+      - maxmemory-policy noeviction
+    storage:
+      keepAfterDeletion: true
+      persistentVolumeClaim:
+        metadata:
+          name: redis-core-data
+        spec:
+          accessModes: [ReadWriteOnce]
+          storageClassName: longhorn
+          resources:
+            requests:
+              storage: 10Gi
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                redisfailovers.databases.spotahome.com/name: redis-core
+                app.kubernetes.io/component: redis
     resources:
       requests: { cpu: 100m, memory: 256Mi }
       limits: { memory: 1Gi }
@@ -27,8 +69,47 @@ metadata:
 spec:
   sentinel:
     replicas: 3
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 128Mi }
+    customConfig:
+      - down-after-milliseconds 5000
+      - failover-timeout 60000
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                redisfailovers.databases.spotahome.com/name: redis-cache
+                app.kubernetes.io/component: sentinel
   redis:
     replicas: 2
+    terminationGracePeriod: 120
+    customConfig:
+      - appendonly yes
+      - appendfsync everysec
+      - maxmemory 512mb
+      - maxmemory-policy allkeys-lru
+    storage:
+      keepAfterDeletion: true
+      persistentVolumeClaim:
+        metadata:
+          name: redis-cache-data
+        spec:
+          accessModes: [ReadWriteOnce]
+          storageClassName: longhorn
+          resources:
+            requests:
+              storage: 10Gi
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                redisfailovers.databases.spotahome.com/name: redis-cache
+                app.kubernetes.io/component: redis
     resources:
       requests: { cpu: 100m, memory: 256Mi }
       limits: { memory: 1Gi }
@@ -44,8 +125,47 @@ metadata:
 spec:
   sentinel:
     replicas: 3
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 128Mi }
+    customConfig:
+      - down-after-milliseconds 5000
+      - failover-timeout 60000
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                redisfailovers.databases.spotahome.com/name: redis-realtime
+                app.kubernetes.io/component: sentinel
   redis:
     replicas: 2
+    terminationGracePeriod: 120
+    customConfig:
+      - appendonly yes
+      - appendfsync everysec
+      - maxmemory 512mb
+      - maxmemory-policy noeviction
+    storage:
+      keepAfterDeletion: true
+      persistentVolumeClaim:
+        metadata:
+          name: redis-realtime-data
+        spec:
+          accessModes: [ReadWriteOnce]
+          storageClassName: longhorn
+          resources:
+            requests:
+              storage: 10Gi
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                redisfailovers.databases.spotahome.com/name: redis-realtime
+                app.kubernetes.io/component: redis
     resources:
       requests: { cpu: 100m, memory: 256Mi }
       limits: { memory: 1Gi }

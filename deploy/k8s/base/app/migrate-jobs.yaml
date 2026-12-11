@@ -19,6 +19,8 @@ spec:
         app.kubernetes.io/part-of: lkm
     spec:
       restartPolicy: Never
+      # TERM 先等待同步 Alembic 结束，再释放租约；不把中断报告为成功。
+      terminationGracePeriodSeconds: 120
       containers:
         - name: migrate-auth
           image: lkm-auth:latest
@@ -55,6 +57,7 @@ spec:
         app.kubernetes.io/part-of: lkm
     spec:
       restartPolicy: Never
+      terminationGracePeriodSeconds: 120
       containers:
         - name: migrate-biz
           image: lkm-service:latest

@@ -1,13 +1,10 @@
 # Prometheus（M6.12）：抓 backend 的 /metrics。
 #
-# 与 compose 共用同一份 deploy/prometheus/prometheus.yml（configMapGenerator 直接引用，
-# 不留副本）。**可选组件**：与 prefect 同款，用副本数控制开关（默认 0 = 不部署），
+# Kubernetes 使用 deploy/prometheus/prometheus.k8s.yml 的 Pod DNS 发现。
+# **可选组件**：用副本数控制开关（默认 0 = 不部署），
 # 因为 k8s 没有 compose 的 --profile 机制。
 #
-# 已知取舍：配置文件里 targets 写的是短名 `backend:8000`，k8s 下靠容器 /etc/resolv.conf
-# 的 search 域（lkm.svc.cluster.local）解析——与 APISIX 的 lua-resty-dns 裸查询不同，
-# Prometheus（Go）会应用 search 域。若实测解析失败，需为 k8s overlay 单独给一份
-# FQDN 版配置（届时在 README 差异表登记）。
+# backend-headless 返回各个就绪 Pod 的地址，避免只经单个 Service VIP 抓取。
 apiVersion: v1
 kind: Service
 metadata:

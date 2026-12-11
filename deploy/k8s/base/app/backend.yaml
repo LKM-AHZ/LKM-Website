@@ -65,7 +65,8 @@ spec:
         app.kubernetes.io/component: app
         app.kubernetes.io/part-of: lkm
     spec:
-      terminationGracePeriodSeconds: 30
+      # 10s 摘流传播 + 30s HTTP 排空，剩余时间供 lifespan 清理。
+      terminationGracePeriodSeconds: 60
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

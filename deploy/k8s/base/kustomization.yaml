@@ -25,7 +25,6 @@ resources:
   - infra/postgres.yaml
   - infra/postgres-backup.yaml
   - infra/redis.yaml
-  - ../redis-master-controller/manifests.yaml
   - infra/tinode.yaml
   - infra/pulsar.yaml
   # 通话（LiveKit）：可选组件，清单里 replicas: 0 默认不部署
@@ -55,10 +54,18 @@ resources:
   - gateway/apisix.yaml
 
 configMapGenerator:
-  # Sentinel → `redis` Endpoints 控制器脚本
-  - name: redis-master-controller
+  - name: minio-backup-proxy
     files:
-      - controller.py=../redis-master-controller/controller.py
+      - ../minio/default.conf
+      - ../minio/reload.sh
+  - name: postgres-bootstrap
+    files:
+      - ../postgres/patroni.yaml
+      - ../postgres/start.py
+      - ../postgres/post_bootstrap.sh
+      - ../postgres/backup.sh
+      - ../postgres/backup_state.py
+      - ../postgres/backup_server.py
   # PostgreSQL 首启初始化脚本（建 AUTH 独立库 lkm_auth、建 timescaledb 扩展）
   # —— 与 compose 挂的是同一批文件
   - name: postgres-initdb
@@ -115,6 +122,7 @@ configMapGenerator:
       - ../../prometheus/rules/lkm-pool.yml
       - ../../prometheus/rules/lkm-metrics-relay.yml
       - ../../prometheus/rules/lkm-event-contract.yml
+      - ../../prometheus/rules/lkm-postgres-backup.yml
   # Alertmanager 告警投递配置：模板 + 渲染脚本，与 compose 的
   # `./deploy/alertmanager:/src` 挂载的是**同一份**文件（不留 k8s 专用副本）。
   # 渲染在 initContainer 里做（Alertmanager 不接受环境变量，只吃 --config.file），

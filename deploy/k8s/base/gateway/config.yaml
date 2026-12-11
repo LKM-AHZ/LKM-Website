@@ -30,3 +30,4 @@ data:
   LKM_BOT_BASE_PATH: /bot
   APISIX_DNS_RESOLVER: 10.96.0.10
   APISIX_UPSTREAM_SUFFIX: .lkm.svc.cluster.local
+  APISIX_REDIS_MASTER: redis.lkm.svc.cluster.local

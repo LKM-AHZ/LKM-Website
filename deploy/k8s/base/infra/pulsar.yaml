@@ -24,10 +24,8 @@
 # 租户/namespace 不再由一次性 Job 建（那样 Pod 重建后没人重建它们）：改为**同 Pod 的
 # sidecar**，Pod 一起即重跑，幂等——与 compose 侧 `deploy/pulsar/entrypoint.sh` 的内联初始化
 # 是同一取舍（compose 也于 2026-09-17 从一次性 `pulsar-init` 服务改成了 entrypoint 内联）。
-# 注：本清单探针只验 broker 就绪、不验 namespace，故应用侧在 namespace 建好前可能报
-# `TopicNotFound: Namespace not found` 并自动重试自愈；若要 compose 同口径（healthy 蕴含
-# 初始化完成），把探针命令换成 `bin/pulsar-admin --admin-url http://localhost:8080
-# namespaces list lkm | grep -qx lkm/biz`（`pulsar-admin` 单次约 12s，timeoutSeconds 需放宽）。
+# broker 探针检查 broker；初始化 sidecar 在租户、namespace 和 schema 校验配置成功后
+# 才写入自身的就绪标记。Pod Ready 因此包含初始化完成，发布关卡无需反复启动 Java CLI。
 apiVersion: v1
 kind: Service
 metadata:
@@ -121,6 +119,7 @@ spec:
           args:
             - |
               set -e
+              rm -f /tmp/lkm-pulsar-ready
               for i in $(seq 1 60); do
                 if bin/pulsar-admin --admin-url http://localhost:8080 brokers healthcheck >/dev/null 2>&1; then
                   break
@@ -146,9 +145,15 @@ spec:
                 fi
               done
               bin/pulsar-admin --admin-url http://localhost:8080 tenants list
+              touch /tmp/lkm-pulsar-ready
               echo "pulsar tenants/namespaces ready; idling"
               # 长睡而非退出：退出会被 restartPolicy 反复拉起、空转刷日志
               exec sleep infinity
+          readinessProbe:
+            exec:
+              command: ['/bin/sh', '-c', 'test -f /tmp/lkm-pulsar-ready']
+            periodSeconds: 5
+            timeoutSeconds: 2
           resources:
             requests: { cpu: 50m, memory: 256Mi }
             limits: { memory: 512Mi }

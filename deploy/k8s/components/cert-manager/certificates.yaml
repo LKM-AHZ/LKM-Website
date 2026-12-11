@@ -1,0 +1,68 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: lkm-community
+  labels: {app.kubernetes.io/part-of: lkm}
+spec:
+  secretName: lkm-community-tls
+  dnsNames: [community.example, www.community.example]
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  privateKey:
+    rotationPolicy: Always
+  renewBefore: 720h
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: lkm-internal-bootstrap
+  labels: {app.kubernetes.io/part-of: lkm}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: lkm-internal-ca
+  labels: {app.kubernetes.io/part-of: lkm}
+spec:
+  isCA: true
+  commonName: lkm-internal-ca
+  secretName: lkm-internal-ca
+  duration: 87600h
+  renewBefore: 2160h
+  privateKey:
+    rotationPolicy: Never
+  issuerRef:
+    name: lkm-internal-bootstrap
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: lkm-internal-ca
+  labels: {app.kubernetes.io/part-of: lkm}
+spec:
+  ca:
+    secretName: lkm-internal-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: lkm-minio-backup
+  labels: {app.kubernetes.io/part-of: lkm}
+spec:
+  secretName: lkm-minio-backup-tls
+  dnsNames:
+    - minio-backup
+    - minio-backup.lkm
+    - minio-backup.lkm.svc
+    - minio-backup.lkm.svc.cluster.local
+  issuerRef:
+    name: lkm-internal-ca
+    kind: Issuer
+  privateKey:
+    rotationPolicy: Always
+  duration: 2160h
+  renewBefore: 720h

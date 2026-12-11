@@ -1,8 +1,9 @@
-# MinIO 分布式（3 节点 × 2 盘，EC 容忍单节点 + 单盘故障）。
+# MinIO 分布式（3 节点 × 3 盘，单 erasure set，EC:4）。
 #
 # 仅集群内可见，浏览器侧经 APISIX `/lkm/` 路径转发（预签名 URL 的 host
 # 由网关改写成公网站点域名）。这里不用 MinIO Operator，直接起 StatefulSet，
-# 避免再引入一个 CRD/控制器；6 个 drive 的 Set 默认 parity 可容忍 2 个节点。
+# 9 盘写 quorum 为 5，一节点三盘加另一盘故障后仍剩 5 盘。
+# 生产必须将同一 Pod 的三块卷作为一个故障域验收。
 apiVersion: v1
 kind: Service
 metadata:
@@ -12,7 +13,6 @@ metadata:
     app.kubernetes.io/component: infra
     app.kubernetes.io/part-of: lkm
 spec:
-  clusterIP: None
   selector:
     app.kubernetes.io/name: minio
   ports:
@@ -23,6 +23,40 @@ spec:
       port: 9001
       targetPort: console
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio-headless
+  labels:
+    app.kubernetes.io/name: minio
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: minio
+  ports:
+    - name: s3
+      port: 9000
+      targetPort: s3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio-backup
+  labels:
+    app.kubernetes.io/name: minio
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+spec:
+  selector:
+    app.kubernetes.io/name: minio
+  ports:
+    - name: backup-tls
+      port: 9443
+      targetPort: backup-tls
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -32,7 +66,7 @@ metadata:
     app.kubernetes.io/component: infra
     app.kubernetes.io/part-of: lkm
 spec:
-  serviceName: minio
+  serviceName: minio-headless
   replicas: 3
   podManagementPolicy: Parallel
   selector:
@@ -62,19 +96,26 @@ spec:
             - server
             - --console-address
             - ':9001'
-            # 6 个 drive 必须显式列出；MinIO 要求各节点 drive 顺序一致。
-            - http://minio-0.minio.lkm.svc.cluster.local:9000/data0
-            - http://minio-0.minio.lkm.svc.cluster.local:9000/data1
-            - http://minio-1.minio.lkm.svc.cluster.local:9000/data0
-            - http://minio-1.minio.lkm.svc.cluster.local:9000/data1
-            - http://minio-2.minio.lkm.svc.cluster.local:9000/data0
-            - http://minio-2.minio.lkm.svc.cluster.local:9000/data1
+            # 9 个 drive 必须显式列出；各节点的端点顺序一致。
+            - http://minio-0.minio-headless.lkm.svc.cluster.local:9000/data0
+            - http://minio-0.minio-headless.lkm.svc.cluster.local:9000/data1
+            - http://minio-0.minio-headless.lkm.svc.cluster.local:9000/data2
+            - http://minio-1.minio-headless.lkm.svc.cluster.local:9000/data0
+            - http://minio-1.minio-headless.lkm.svc.cluster.local:9000/data1
+            - http://minio-1.minio-headless.lkm.svc.cluster.local:9000/data2
+            - http://minio-2.minio-headless.lkm.svc.cluster.local:9000/data0
+            - http://minio-2.minio-headless.lkm.svc.cluster.local:9000/data1
+            - http://minio-2.minio-headless.lkm.svc.cluster.local:9000/data2
           ports:
             - name: s3
               containerPort: 9000
             - name: console
               containerPort: 9001
           env:
+            - name: MINIO_ERASURE_SET_DRIVE_COUNT
+              value: "9"
+            - name: MINIO_STORAGE_CLASS_STANDARD
+              value: EC:4
             - name: MINIO_ROOT_USER
               valueFrom:
                 secretKeyRef: { name: lkm-secrets, key: MINIO_ROOT_USER }
@@ -86,16 +127,59 @@ spec:
               mountPath: /data0
             - name: data1
               mountPath: /data1
+            - name: data2
+              mountPath: /data2
           readinessProbe:
             httpGet: { path: /minio/health/ready, port: s3 }
             initialDelaySeconds: 5
             periodSeconds: 10
+          startupProbe:
+            httpGet: { path: /minio/health/live, port: s3 }
+            periodSeconds: 5
+            failureThreshold: 120
           livenessProbe:
             httpGet: { path: /minio/health/live, port: s3 }
             periodSeconds: 20
           resources:
             requests: { cpu: 100m, memory: 512Mi }
             limits: { memory: 2Gi }
+        # pgBackRest in the pinned Timescale image requires HTTPS. Keep TLS on
+        # this dedicated backup endpoint, forwarding only to the local S3 port.
+        - name: backup-tls
+          image: nginx:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          command: ['sh', '/etc/minio-backup/reload.sh']
+          ports:
+            - name: backup-tls
+              containerPort: 9443
+          volumeMounts:
+            - name: backup-proxy
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+            - name: backup-proxy
+              mountPath: /etc/minio-backup
+              readOnly: true
+            - name: backup-tls
+              mountPath: /etc/minio-backup-tls
+              readOnly: true
+          readinessProbe:
+            httpGet: { path: /minio/health/ready, port: backup-tls, scheme: HTTPS }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: backup-tls }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { memory: 128Mi }
+      volumes:
+        - name: backup-proxy
+          configMap:
+            name: minio-backup-proxy
+        - name: backup-tls
+          secret:
+            secretName: lkm-minio-backup-tls
   volumeClaimTemplates:
     - metadata:
         name: data0
@@ -106,6 +190,13 @@ spec:
             storage: 20Gi
     - metadata:
         name: data1
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 20Gi
+    - metadata:
+        name: data2
       spec:
         accessModes: [ReadWriteOnce]
         resources:
@@ -148,7 +239,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: minio-init
-          image: minio/minio:latest
+          image: minio/mc:latest
           imagePullPolicy: IfNotPresent
           command: ['/bin/sh', '-c']
           args:

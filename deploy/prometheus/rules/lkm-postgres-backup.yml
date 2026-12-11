@@ -1,0 +1,85 @@
+groups:
+  - name: lkm-postgres-backup
+    rules:
+      - alert: LkmPostgresBackupExporterDown
+        expr: up{job="lkm-postgres-backup"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL 备份状态抓取失败
+      - alert: LkmPostgresBackupStateInvalid
+        expr: lkm_pg_backup_status_valid == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL 备份状态不存在或损坏
+      - alert: LkmPostgresBackupRoleUnknown
+        expr: lkm_pg_backup_role_known == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 备份进程持续无法确定 PostgreSQL 主从角色
+      - alert: LkmPostgresBackupStale
+        expr: lkm_pg_backup_primary == 1 and lkm_pg_backup_last_success_timestamp_seconds > 0 and (time() - lkm_pg_backup_last_success_timestamp_seconds > 93600) and lkm_pg_backup_in_progress == 0
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: PostgreSQL 主库超过 26 小时未成功备份
+      - alert: LkmPostgresBackupNeverSucceeded
+        expr: lkm_pg_backup_primary == 1 and lkm_pg_backup_last_success_timestamp_seconds == 0 and lkm_pg_backup_in_progress == 0
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: PostgreSQL 主库尚无成功备份且没有备份在运行
+      - alert: LkmPostgresBackupTooLong
+        expr: lkm_pg_backup_in_progress == 1 and (time() - lkm_pg_backup_last_attempt_timestamp_seconds > 21600)
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL 备份已运行超过 6 小时
+      - alert: LkmPostgresBackupLoopStalled
+        expr: lkm_pg_backup_in_progress == 0 and (time() - lkm_pg_backup_last_loop_timestamp_seconds > 180)
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL 备份调度循环停止推进
+      - alert: LkmPostgresBackupFailures
+        expr: increase(lkm_pg_backup_failures_total[30m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL 最近有备份失败或中断
+      - alert: LkmPostgresBackupRetentionFailure
+        expr: increase(lkm_pg_backup_retention_failures_total[30m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL 备份保留清理失败
+      - alert: LkmPostgresWalArchiveStatsMissing
+        expr: lkm_pg_backup_archive_stats_valid == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL WAL 归档状态持续不可读取
+      - alert: LkmPostgresWalArchiveStuck
+        expr: lkm_pg_backup_primary == 1 and lkm_pg_backup_archive_stats_valid == 1 and (lkm_pg_backup_last_archive_failure_timestamp_seconds > lkm_pg_backup_last_archive_success_timestamp_seconds)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: PostgreSQL 主库持续无法归档 WAL
+      - alert: LkmPostgresDataVolumeLow
+        expr: (lkm_pg_data_volume_available_bytes / lkm_pg_data_volume_size_bytes) < 0.15
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL 数据卷剩余空间不足 15%
+      - alert: LkmPostgresDataVolumeStatsMissing
+        expr: lkm_pg_data_volume_stats_valid == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: PostgreSQL 数据卷容量信息持续不可读取
+      - alert: LkmPostgresDataVolumeCritical
+        expr: (lkm_pg_data_volume_available_bytes / lkm_pg_data_volume_size_bytes) < 0.05
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: PostgreSQL 数据卷剩余空间不足 5%

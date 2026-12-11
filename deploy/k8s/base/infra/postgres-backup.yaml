@@ -14,7 +14,9 @@ data:
   pgbackrest.conf: |
     [global]
     repo1-type=s3
-    repo1-s3-endpoint=minio:9000
+    repo1-s3-endpoint=minio-backup
+    repo1-storage-port=9443
+    repo1-storage-ca-file=/etc/pgbackrest/tls/ca.crt
     repo1-s3-bucket=lkm-backup
     repo1-s3-region=us-east-1
     repo1-s3-uri-style=path
@@ -22,6 +24,9 @@ data:
     repo1-retention-full=2
     process-max=2
     log-path=/tmp/pgbackrest
+    lock-path=/tmp/pgbackrest/lock
 
     [lkm]
     pg1-path=/home/postgres/pgdata/data
+    pg1-socket-path=/var/run/postgresql
+    pg1-user=postgres

@@ -1,4 +1,14 @@
-# redis-master-controller：把 Sentinel 当前 master 写进 `redis` Service 的 Endpoints。
+# 仅 prod/rabbitmq 引入。预建对象让控制器只需操作这一个 Endpoints。
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: redis
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/component: infra
+    app.kubernetes.io/part-of: lkm
+# 不声明 subsets，避免重新 apply 时覆盖控制器写入的地址。
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -19,7 +29,8 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["endpoints"]
-    verbs: ["get", "create", "patch"]
+    resourceNames: ["redis"]
+    verbs: ["get", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -47,6 +58,9 @@ metadata:
     app.kubernetes.io/part-of: lkm
 spec:
   replicas: 1
+  # 不让新旧控制器同时发布各自观察到的主地址。
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: redis-master-controller
@@ -65,13 +79,28 @@ spec:
           command: ['python', '/app/redis_master_controller.py']
           env:
             - name: NAMESPACE
-              value: lkm
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             - name: ENDPOINTS_NAME
               value: redis
             - name: MASTER_NAME
               value: mymaster
             - name: SENTINEL_HOSTS
               value: rfs-redis-core:26379
+            - name: MAX_STALE_S
+              value: "15"
+          readinessProbe:
+            exec:
+              command: ['python', '/app/redis_master_controller.py', '--healthcheck', '30']
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ['python', '/app/redis_master_controller.py', '--liveness', '60']
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
           volumeMounts:
             - name: controller
               mountPath: /app/redis_master_controller.py

@@ -2,18 +2,17 @@
 #
 # base 保持 replicas: 0（1 节点/kind 不部署）；prod overlay 的 patch-livekit-ha.yaml
 # 把它拉到 2 副本。多节点：2 副本 + Redis 协调（deploy/livekit/livekit.yaml 的 redis.address）。
-# hostNetwork 让每节点直接提供 7880/7881/7882，ICE 用节点 IP；required 反亲和
-# 保证两个副本不抢同一节点的端口。对外入口需 LB/NodePort 放行 TCP 7880/7881
-# 与 UDP 7882。
+# hostNetwork 提供每节点媒体端口，信令由 APISIX /rtc 转发并终止 TLS。
+# required 反亲和保证两个副本不抢端口。媒体 TCP 7881/UDP 7882 直达节点公网 IP，
+# 不经过普通 HTTP Ingress 或随机分流的媒体 LB。
 #
 # 与 compose 的 livekit 服务同构，共用 deploy/livekit/livekit.yaml 配置文件。
 # 启用前：
 #   1. 在 .env 配 LKM_LIVEKIT_API_KEY / LKM_LIVEKIT_API_SECRET（≥32 字符）并重新
 #      `sh deploy/k8s/gen-secret.sh | kubectl apply -f -`（新键 LIVEKIT_KEYS）；
-#   2. 把本文件 replicas 改为 1；
+#   2. prod/rabbitmq 已设置 2 副本，kind 保持关闭；
 #   3. 覆盖 LKM_LIVEKIT_PUBLIC_URL（base 是 ws://localhost:7880，生产应为 wss://域名）；
-#   4. 对外暴露：客户端直连信令 7880，媒体走 7881/tcp 与 7882/udp（UDP 需 LoadBalancer
-#      或 NodePort + 云防火墙放行；Ingress 只适合 TCP 信令，不适合 UDP）。
+#   4. 信令经 APISIX /rtc，媒体直达节点 7881/tcp 与 7882/udp；按现场放行防火墙。
 apiVersion: v1
 kind: Service
 metadata:
@@ -23,8 +22,7 @@ metadata:
     app.kubernetes.io/component: infra
     app.kubernetes.io/part-of: lkm
 spec:
-  type: LoadBalancer
-  externalTrafficPolicy: Local
+  type: ClusterIP
   selector:
     app.kubernetes.io/name: livekit
   ports:
@@ -66,6 +64,7 @@ spec:
     spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: 3600
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -110,6 +109,9 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 3
             failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 2Gi }
       volumes:
         - name: config
           configMap:

@@ -19,8 +19,87 @@ namespace: lkm
 resources:
   - ../../base
   - redis-sentinel.yaml
+  - ../../redis-master-controller/manifests.yaml
+
+configMapGenerator:
+  - name: livekit-config
+    behavior: merge
+    files:
+      - livekit.yaml
+  - name: redis-master-controller
+    files:
+      - controller.py=../../redis-master-controller/controller.py
 
 patches:
+  - target:
+      kind: PersistentVolumeClaim
+      name: lkm-backend-data
+    patch: |-
+      - op: add
+        path: /spec/storageClassName
+        value: longhorn
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      - op: add
+        path: /spec/volumeClaimTemplates/0/spec/storageClassName
+        value: longhorn
+      - op: replace
+        path: /spec/template/spec/affinity/podAntiAffinity
+        value:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: postgres
+  - target:
+      kind: StatefulSet
+      name: minio
+    patch: |-
+      - op: add
+        path: /spec/volumeClaimTemplates/0/spec/storageClassName
+        value: longhorn
+      - op: add
+        path: /spec/volumeClaimTemplates/1/spec/storageClassName
+        value: longhorn
+      - op: add
+        path: /spec/volumeClaimTemplates/2/spec/storageClassName
+        value: longhorn
+      - op: replace
+        path: /spec/template/spec/affinity/podAntiAffinity
+        value:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: minio
+  - target:
+      kind: Deployment
+      name: clamav
+    patch: |-
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: clamav
+  - target:
+      kind: Deployment
+      name: apisix
+    patch: |-
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: apisix
   - path: gateway-domains.yaml
   - path: gateway-tls.yaml
   - path: site-identity.yaml

@@ -10,6 +10,33 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-ha-horizontal-scaling-design.md`
 
+**2026-12-11 连续实现记录**：本批继续补齐 Tasks 5、7、10、11、12、13 的运行入口及
+回归用例。用户要求先写代码、不运行检查，因此所有新增用例、清单和配置仍待验证。
+Tasks 1–4、6 的既有实现保留，补齐 Sentinel 初始化失败/取消时的连接清理。
+新增 `rabbitmq-tls` 入口，发布和迁移细节统一见 [Kubernetes 说明](../../../deploy/k8s/README.md)。
+代码完成不代表验证或故障演练完成，下方运行步骤继续保持待办。
+
+**本轮续进**：增加关键依赖/证书的发布关卡，使用稳定的配置摘要和实际更新副本判断
+Operator 是否已处理本次声明，避免旧 Ready 状态放行。增加 PostgreSQL 备份状态指标、
+Pod 级抓取及告警，sidecar 重启保留最近成功时间，状态错误不阻断备份。
+补充 WAL 归档成败和数据卷容量指标/告警；Pulsar 的初始化完成标记纳入 Pod readiness，
+避免 broker 已启动但 namespace/schema 尚未完成时继续发布。
+新增 `tests/test_k8s_readiness.py`、`tests/test_postgres_backup_state.py` 并扩展发布用例。
+按用户要求仍未运行任何测试、渲染、静态检查或部署。
+
+**本轮并发保护续进**：发布锁新增 owner/UID/资源版本条件清理和阶段记录，
+初始化/迁移 Job 按 UID 删除、等待和核对 release owner。增加只读 `--status` 与
+SIGTERM/Ctrl-C 的退出清理。service/auth 的在线 Alembic 接入同连接 PG advisory lock，
+独立 migrate CLI 拒绝非升级模式。新增根目录控制器用例和 service 中同时覆盖两仓的
+迁移锁/CLI 用例，仍全部未执行。
+另写入 integration 标记的真实 PostgreSQL 双连接用例，验证提交后仍互斥及释放后可接管，
+该用例同样未执行。
+
+**本轮退出流程续进**：两仓自持 `migration_runner.py`，取消时等待同步 Alembic 线程
+结束再走外层租约清理。迁移 CLI 处理 TERM/INT，清理后返回非零状态；Job 预留 120 秒。
+backend/auth 预留 60 秒退出，HTTP 请求排空默认 30 秒。备份监督器增加进程组级限时
+停止、强杀和部分启动失败清理。新增迁移取消、信号恢复和备份监督器用例，全部未运行。
+
 ## Global Constraints
 
 - 1 节点档不承诺节点故障容忍；HA 验收只在 ≥3 节点执行。
@@ -61,10 +88,18 @@ Expected: 退出码 0，输出 YAML。
 
 ### Task 2: backend 迁移 Job 模式
 
+**本轮进度**：Alembic online 在实际执行 DDL 的连接上持有 PG 会话锁，跨事务和
+autocommit block 保留；等待超时和断连会失败。migrate CLI 强制开启升级模式。
+新增 `app/db/advisory_lock.py`、`tests/test_migration_advisory_lock.py` 和
+`tests/test_migration_entrypoints.py`，用例未运行，PG 并发与切主行为待演练。
+取消同步 upgrade 时先等待线程退出，避免提前释放外层租约；CLI 收到中断后不报成功。
+
 **Files:**
 - Modify: `LKM-service/app/config.py`（`use_alembic` 附近）
 - Modify: `LKM-service/app/db/init_db.py`
 - Create: `LKM-service/app/db/migrate.py`
+- Create: `LKM-service/app/db/migration_runner.py`
+- Test: `LKM-service/tests/test_migration_runner.py`
 - Test: `LKM-service/tests/test_init_db_migrate_mode.py`
 
 **Interfaces:**
@@ -101,10 +136,15 @@ Expected: PASS。
 
 ### Task 3: auth 迁移 Job 模式
 
+**本轮进度**：auth 自持 advisory lock 实现和独立锁键，在线迁移及 CLI 模式保护与
+service 同构，不引入跨仓生产 import。回归用例在 service 测试套件覆盖两仓，未运行。
+迁移线程取消等待与 CLI 信号处理同样由 auth 仓库自持。
+
 **Files:**
 - Modify: `LKM-auth/auth/config.py`
 - Modify: `LKM-auth/auth/db/init.py`
 - Create: `LKM-auth/auth/db/migrate.py`
+- Create: `LKM-auth/auth/db/migration_runner.py`
 - Test: `LKM-auth/tests/test_auth_migrate_mode.py`
 
 **Interfaces:**
@@ -117,6 +157,10 @@ Expected: PASS。
 - [ ] **Step 4: 运行通过并记录命令**
 
 ### Task 4: Redis Sentinel 客户端（service + auth）
+
+**进度**：既有两仓 Sentinel 接入增加了初始化失败和取消时的 master/Sentinel 池清理。
+回归用例位于 service 的 `tests/test_sentinel_cleanup.py`，同时覆盖 service 与 auth。
+尚未运行，实际 Sentinel 切主后的重连演练仍待执行。
 
 **Files:**
 - Modify: `LKM-service/app/config.py`
@@ -139,6 +183,12 @@ Expected: PASS。
 
 ### Task 5: 指标聚合选主与权限缓存收敛
 
+**进度**：Redis 不可用时不再把本地进程视作 leader；SCAN 完成后、写指标和基线前
+再次按 token 核对并续约，异常后丢弃 leader 状态并重新建立基线。
+`test_metrics_relay_leader.py` 已补无 Redis、异常和扫描期间丢租约的用例，未运行。
+原 `permission_http.py` 已不在当前代码树中，权限裁决现走 auth HTTP 端口，
+不为旧负缓存接口重新引入缓存。权限一致性按当前权限中心实现继续验收。
+
 **Files:**
 - Modify: `LKM-service/app/metrics_relay.py:324-360`
 - Modify: `LKM-service/app/ports_http/permission_http.py:19`
@@ -149,9 +199,9 @@ Expected: PASS。
   TTL 30s，每轮续约）；只有 leader 调 `collect_once()`。
 - 权限负缓存 TTL 60s → 5s。
 
-- [ ] **Step 1: 写测试**：fake redis 返回 acquire=True 时 `collect_once` 被调；False 时不调；租约丢失后停止。
+- [x] **Step 1: 写测试**：fake redis 返回 acquire=True 时 `collect_once` 被调；False 时不调；租约丢失后停止。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现租约与 TTL 修改**
+- [x] **Step 3: 实现租约保护**（旧负缓存模块已退役，沿用当前权限中心裁决）
 - [ ] **Step 4: 运行通过**
 
 ### Task 6: Prometheus Pod 级发现
@@ -165,7 +215,7 @@ Expected: PASS。
 - Produces: 无头 Service `backend-headless`（`clusterIP: None`，与 backend 同 selector）；
   k8s 抓取配置用 `dns_sd_configs` 指向它；compose 继续用现有静态配置。
 
-- [ ] **Step 1: 添加 headless Service 与 k8s 抓取配置**
+- [x] **Step 1: 添加 headless Service 与 k8s 抓取配置**（既有实现，后续验证仍待执行）
 - [ ] **Step 2: 验证**
 
 Run: `kubectl kustomize deploy/k8s/overlays/prod --load-restrictor LoadRestrictionsNone >/tmp/lkm-prod.yaml && grep -q backend-headless /tmp/lkm-prod.yaml`
@@ -175,10 +225,28 @@ Expected: 存在；若本机有 promtool，再跑 `promtool check config deploy/
 
 ### Task 7: PostgreSQL 3 节点 Patroni
 
+**进度**：已显式启动 Patroni，配置与 shell 入口集中到 `deploy/k8s/postgres/`。
+生产首次 bootstrap 开严格同步，kind 关闭；修复 psql 变量替换与错误吞没。
+备份与主容器共享数据目录、socket、工作目录，通过验证 CA 的独立 MinIO TLS 端点归档。
+主从探针改用 Patroni API；生产强制跨节点及 Longhorn 卷。旧入口接管需单独迁移，
+发布脚本不自动重建或接管旧数据库。代码及回归用例尚未运行验证。
+已补 `backup_server.py` 和 `backup_state.py`，在端口 9790 暴露无秘密的数字状态，
+Prometheus 按 PG Pod 抓取并告警，同时报告 WAL 归档成败及数据卷空间。
+备份可恢复性、WAL 故障和容量告警仍需真实验收。
+备份监督器按进程组发送 TERM，90 秒未退出则 KILL，额外等待回收最多 5 秒；
+子进程或指标线程启动失败时清理已创建资源。新用例未执行。
+
 **Files:**
 - Replace: `deploy/k8s/base/infra/postgres.yaml`
 - Create: `deploy/k8s/base/infra/postgres-patroni.yaml`
 - Create: `deploy/k8s/base/infra/postgres-backup.yaml`
+- Create: `deploy/k8s/postgres/{start.py,patroni.yaml,post_bootstrap.sh,backup.sh}`
+- Create: `deploy/k8s/minio/`、`deploy/k8s/gen-backup-tls.sh`（兼容镜像内 pgBackRest 的 HTTPS）
+- Test: `tests/test_postgres_bootstrap.py`、`tests/test_k8s_release.py`
+- Create: `deploy/k8s/postgres/backup_server.py`、`backup_state.py`
+- Create: `deploy/prometheus/rules/lkm-postgres-backup.yml`
+- Test: `tests/test_postgres_backup_state.py`
+- Test: `tests/test_postgres_backup_server.py`
 
 **Interfaces:**
 - Produces: StatefulSet `postgres` 3 副本，镜像 `timescale/timescaledb-ha:<pinned>`；
@@ -186,7 +254,7 @@ Expected: 存在；若本机有 promtool，再跑 `promtool check config deploy/
   Patroni 用 Kubernetes API 做 DCS；pgBackRest 备份到 MinIO。
 - 应用连接串不变（`postgres:5432`）。
 
-- [ ] **Step 1: 写清单**：downward API 注入 `PATRONI_NAME`；`PATRONI_KUBERNETES_NAMESPACE=lkm`；`PATRONI_SCOPE=lkm`；superuser/replication 密码来自 Secret；数据卷 `ReadWriteOnce` 由 Longhorn/网络块存储提供。
+- [x] **Step 1: 写清单**：downward API 注入 `PATRONI_NAME`；`PATRONI_KUBERNETES_NAMESPACE=lkm`；`PATRONI_SCOPE=lkm`；superuser/replication 密码来自 Secret；数据卷 `ReadWriteOnce` 由 Longhorn/网络块存储提供。
 - [ ] **Step 2: 渲染验证**
 
 Run: `kubectl kustomize deploy/k8s/overlays/prod --load-restrictor LoadRestrictionsNone | grep -n 'kind: StatefulSet'`
@@ -199,10 +267,22 @@ Expected: 1 Leader + 2 Replica；kill 主 Pod 后 60s 内新 Leader，`/readines
 
 ### Task 8: Redis Sentinel 与稳定主端点
 
+**2026-12-11 进度**：已补充控制器切主收敛代码和离线回归用例，按用户要求未运行检查。
+控制器仅在 prod/rabbitmq 加载，kind 发布时先停掉旧版遗留控制器。
+地址发布前验证 IP、端口与 Redis ROLE，更新携带资源版本。
+持续失败会撤下旧端点，恢复后重发；RBAC 限定到预建的 `redis` Endpoints。
+三套 Redis 已补 10Gi 网络 PVC、AOF 每秒刷盘、保留卷及按实例/角色区分的硬反亲和。
+core/realtime 使用 noeviction，cache 使用 LRU。发布入口会拒绝原地增加/替换现有卷模板，
+迁移与扩容需单独处理。三节点 Sentinel 硬反亲和下的维护更新需逐个驱逐或临时增加节点。
+Sentinel 拓扑及真实故障切换仍待验证，不将代码完成视为 HA 验收通过。
+
 **Files:**
 - Create: `deploy/k8s/base/infra/redis-sentinel.yaml`
 - Create: `deploy/k8s/redis-master-controller/`（小控制器 + 测试）
 - Modify: `deploy/k8s/base/app-config.yaml`（Sentinel 环境变量）
+- Modify: `deploy/k8s/base/kustomization.yaml`、`deploy/k8s/overlays/prod/kustomization.yaml`（控制器环境归属）
+- Modify: `deploy/k8s/release.py`（kind 旧控制器退役）
+- Test: `tests/test_redis_master_controller.py`、`tests/test_k8s_release.py`
 
 **Interfaces:**
 - Produces: 每套 1 master + 1 replica + 3 Sentinel；共 `redis-core`、`redis-cache`、
@@ -210,7 +290,9 @@ Expected: 1 Leader + 2 Replica；kill 主 Pod 后 60s 内新 Leader，`/readines
 - `redis-master` Service 的 Endpoints 由控制器按 Sentinel `get-master-addr-by-name`
   更新，供 APISIX `limit-count` 使用。
 
-- [ ] **Step 1: 写 Sentinel 拓扑与控制器**
+- [x] **Step 1: 写 Sentinel 拓扑与控制器**
+
+  控制器收敛、Sentinel 持久化与跨节点调度配置及回归用例已补，均待运行验证。
 
 控制器接口：`async def current_master(sentinel_urls, name) -> tuple[str, int]`；
 `async def reconcile(...)` 写 Endpoints；单元测试用 fake Sentinel 返回不同地址。
@@ -226,64 +308,94 @@ kill master Pod → Sentinel 提升 replica → 控制器更新 Endpoints；应�
 
 ### Task 9: RabbitMQ 3 节点 quorum
 
+**2026-12-11 进度**：已将不受支持的 additionalUsers 改为 externalSecret 接口，
+补齐 username/password/default_user.conf 同源生成及应用 URL 编码。
+三节点集群使用网络卷、硬反亲和、PDB 和默认 quorum 队列。
+发布前核对声明凭据，拒绝直接切换已有集群的凭据来源或存储类。
+新增生成器和发布入口回归用例，按用户要求未运行任何检查，故障演练仍待执行。
+
 **Files:**
 - Replace: `deploy/k8s/overlays/rabbitmq/rabbitmq.yaml`
 - Modify: `deploy/k8s/base/app-config.yaml`（`LKM_MESSAGE_BUS=rabbitmq`）
 - Modify: `deploy/k8s/gen-secret.sh`（URL/凭据）
+- Create: `deploy/k8s/rabbitmq_credentials.py`（统一生成凭据、配置和 URL）
+- Modify: `deploy/k8s/release.py`（凭据及已有存储保护）
+- Test: `tests/test_rabbitmq_credentials.py`、`tests/test_k8s_release.py`
 
 **Interfaces:**
 - 使用 RabbitMQ Cluster Operator `RabbitmqCluster` 3 副本；队列已是 quorum
   （`app/bus/transports/rabbitmq.py`）。
 
-- [ ] **Step 1: 写 CR 与 secret 引用**
+- [x] **Step 1: 写 CR 与 secret 引用**（代码及回归用例已补，未执行验证）
 - [ ] **Step 2: 渲染验证**
 - [ ] **Step 3: 演练**：kill 一个 Rabbit Pod，outbox 发布与消费恢复，无消息丢失。
 
 ### Task 10: MinIO 分布式与 ClamAV 多副本
+
+**进度**：沿用 StatefulSet，客户端/节点发现服务分离，节点 DNS 发布未就绪地址。
+原三节点各两盘不足以满足“一节点加一盘故障后继续写”的目标，改为各三盘、
+一个 9-drive erasure set、EC:4、写 quorum 5。总逻辑容量增至 180Gi。
+生产硬反亲和与网络卷已接入，ClamAV 两副本跨节点。原六盘 pool 的对象需另行迁移，
+不能原地替换拓扑。新增用例、渲染和真实节点/盘故障演练均未执行。
 
 **Files:**
 - Replace: `deploy/k8s/base/infra/minio.yaml`
 - Modify: `deploy/k8s/base/infra/clamav.yaml`（或新增 `clamav.yaml`）
 
 **Interfaces:**
-- MinIO Operator Tenant：≥3 节点 × 2 盘，EC 容忍 1 节点 + 1 盘；`minio` Service 不变。
+- MinIO StatefulSet：3 节点 × 3 盘，EC:4，满足 1 节点 + 1 盘后仍有写 quorum；
+  客户端仍用 `minio`，节点发现用 `minio-headless`。沿用既有 StatefulSet，不新增 Operator。
 - ClamAV Deployment 2 副本 + Service `clamav:3310`；签名卷每 Pod 独立。
 
-- [ ] **Step 1: 写 Tenant/Deployment 清单**
+- [x] **Step 1: 写 StatefulSet/Deployment 清单**（原 Tenant 方案调整为沿用既有 StatefulSet）
 - [ ] **Step 2: 渲染验证**
 - [ ] **Step 3: 演练**：kill MinIO 节点/盘后读写恢复；kill 一个 ClamAV Pod 后上传扫描继续。
 
 ### Task 11: APISIX 2 副本与共享限流
+
+**进度**：生产硬反亲和、PDB、优雅退出、共享限流 FQDN 已补。
+渲染器每 30 秒监听证书/公钥/模板变化，保留六小时周期刷新；
+新增 cert-manager 组件及 `rabbitmq-tls` 入口，公网 Issuer 需由现场预先配置。
+新增持续运行的证书投影替换回归用例，尚未执行，真实 TLS serial 和客户端 IP 演练待做。
 
 **Files:**
 - Modify: `deploy/k8s/base/gateway/apisix.yaml`
 - Modify: `deploy/apisix/apisix.yaml`
 - Modify: `deploy/apisix/render.sh`
 - Modify: `deploy/k8s/base/gateway/config.yaml`
+- Create: `deploy/k8s/components/cert-manager/`、`deploy/k8s/overlays/rabbitmq-tls/`
+- Test: `tests/test_apisix_rotation.py`、`tests/test_k8s_release.py`
 
 **Interfaces:**
 - APISIX `replicas: 2`、PDB、反亲和；Service `externalTrafficPolicy: Local`；
   MetalLB 或现有硬件 LB 二选一。
 - 登录限流改为 `policy: redis`，指向 `redis-master:6379`；`__REDIS_MASTER__` 由 render 展开。
 
-- [ ] **Step 1: 改清单与模板**
+- [x] **Step 1: 改清单与模板**
 - [ ] **Step 2: 渲染验证**
 - [ ] **Step 3: 演练**：kill 一个 APISIX Pod，流量不中断；两个网关副本看到同一限流计数；`X-Real-IP` 为真实客户端。
 - [ ] **Step 4: 证书轮换**：cert-manager（优先）或 CronJob + Secret；验证 APISIX 两个副本都加载新证书。
 
 ### Task 12: LiveKit 多节点（SLA 内）
 
+**进度**：生产使用直接 Sentinel 发现；信令经 APISIX `/rtc` 共享站点 TLS。
+媒体使用 hostNetwork 和 STUN 宣告节点公网地址，需现场放行 TCP/UDP 媒体端口。
+预留一小时连接排空，发布前核对 backend/SFU 凭据。kind/Compose 保留原直接 Redis 配置。
+配置与回归用例已写，未运行检查，多节点通话及节点故障重连仍待演练。
+
 **Files:**
 - Modify: `deploy/k8s/base/infra/livekit.yaml`
 - Modify: `deploy/livekit/livekit.yaml`
 - Modify: `deploy/k8s/base/app-config.yaml`（`LKM_LIVEKIT_*`）
+- Create: `deploy/k8s/overlays/prod/livekit.yaml`（Sentinel 与公网 ICE 配置）
+- Modify: `deploy/apisix/apisix.yaml`、`deploy/k8s/overlays/prod/site-identity.yaml`（TLS 信令）
 
 **Interfaces:**
 - LiveKit 2+ 副本，Redis 协调房间；每个 Pod 暴露 7880/tcp、7881/tcp、7882/udp；
   入口 LB 支持 UDP，或明确使用节点端口。
 - 客户端 JWT 仍由 backend 签发。
 
-- [ ] **Step 1: 改清单与配置**
+- [x] **Step 1: 改清单与配置**
 - [ ] **Step 2: 渲染验证**
 - [ ] **Step 3: 演练**：kill 一个 LiveKit Pod，新通话在另一节点建立；已有通话按客户端重连恢复。
 
@@ -292,6 +404,14 @@ kill master Pod → Sentinel 提升 replica → 控制器更新 Endpoints；应�
 **2026-12-11 进度**：发布入口和扩缩清单已实现。三套 overlay 已在开发过程中渲染过，
 最后调整了 KEDA 跨命名空间连接和发布脚本，待复测。尚未在真实集群执行发布和故障演练。
 操作步骤见 [Kubernetes 部署说明](../../../deploy/k8s/README.md)。
+本轮增加关键依赖及证书的就绪门禁；Operator 的旧模板/旧副本不能通过本次发布。
+使用稳定摘要，不因重复发布同一声明而强制滚动中间件。HPA/KEDA 按当前非零副本目标
+判断，显式关闭的负载须观察到缩容；部署失败或等待超时后停止后续阶段。
+新增 `release_control.py`，写入及等待核对锁 owner/UID，清锁使用 UID/资源版本条件。
+Job 替换使用 UID 条件并等待旧 Pod 清理，完成状态绑定本次 Job UID 和 owner。
+增加只读状态报告和本地中断处理，异常清理不掩盖原始失败，远端活跃 Job 不自动终止。
+backend/auth 的 Pod 宽限期调为 60 秒，HTTP 排空预算默认 30 秒；保留 10 秒 preStop，
+为 lifespan 释放连接和后台任务留余量。迁移 Job 的信号清理预算为 120 秒。
 
 **Files:**
 - Modify: `deploy/k8s/base/app/backend.yaml`
@@ -303,10 +423,14 @@ kill master Pod → Sentinel 提升 replica → 控制器更新 Endpoints；应�
 - Modify: `deploy/k8s/overlays/kind/setup.sh`（复用发布入口）
 - Move: `deploy/k8s/overlays/rabbitmq/keda-scaledobject.yaml`（仅 RabbitMQ 启用）
 - Test: `tests/test_k8s_release.py`
+- Create: `deploy/k8s/readiness.py`
+- Test: `tests/test_k8s_readiness.py`
+- Create: `deploy/k8s/release_control.py`
+- Test: `tests/test_k8s_release_control.py`
 
 **Interfaces:**
 - backend 3 副本 RollingUpdate（`maxUnavailable: 0`）；auth 3；每个 worker 2；
-  Pod 反亲和/`topologySpreadConstraints`、PDB、`preStop` 10s、`terminationGracePeriodSeconds: 30`。
+  Pod 反亲和/`topologySpreadConstraints`、PDB、`preStop` 10s；backend/auth 宽限期 60s，worker 30s。
 - backend HPA 3→10，auth 2→6；worker 用 KEDA RabbitMQ lag 扩。
 - `LKM_MIGRATE_ON_START=false`，迁移由 Job 执行。
 

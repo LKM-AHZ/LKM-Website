@@ -188,7 +188,10 @@
 
 **MinIO**
 
-- 部署分布式 MinIO（Operator / Tenant），至少 3 节点 × 2 盘，EC 至少容忍 1 节点 + 1 盘故障。
+- 部署分布式 MinIO，保持至少 3 个节点。实现阶段发现原 3 × 2 盘不能在损失
+  1 节点 + 1 盘后继续写，因此清单改用 3 × 3 盘、单 9-drive erasure set、EC:4。
+  数据片及写 quorum 均为 5，损失一节点三盘及额外一盘后仍剩 5 盘。
+  沿用既有 StatefulSet；旧 pool 必须单独迁移对象，不能原地增改 erasure 拓扑。
 - 优先使用每节点直挂数据盘（MinIO 自带 EC）；若只有 Longhorn，则用复制 2 的 RWO 卷，
   接受一定的写放大。
 - 预签名公共 endpoint 指向网关 VIP；桶初始化保持 Job。

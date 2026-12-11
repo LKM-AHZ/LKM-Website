@@ -26,6 +26,18 @@ global_rules:
 # __JWT_CONSUMERS_SECTION__
 
 routes:
+  # LiveKit's signaling WebSocket uses the same public TLS endpoint. Media uses
+  # node addresses advertised by ICE; it never traverses this HTTP route.
+  - id: livekit-signal
+    hosts: [__COMMUNITY_HOSTS__]
+    uris: [/rtc, /rtc/*]
+    priority: 40
+    enable_websocket: true
+    upstream:
+      type: roundrobin
+      discovery_type: dns
+      nodes:
+        "livekit__UPSTREAM_SUFFIX__:7880": 1
   # ── ACME http-01：社群域名的 challenge 走微型静态 responder（非网关角色）──
   - id: acme-challenge
     uri: /.well-known/acme-challenge/*
@@ -49,14 +61,14 @@ routes:
         http_to_https: true
         ret_code: 301
 
-  # ── 登录写面：网关层限流（应用层另有 Redis 防爆破），local 计数不引入集群依赖 ──
+  # ── 登录写面：网关层 Redis 共享计数，应用层另有账号级防爆破 ──
   - id: auth-login
     uri: /api/v1/auth/login/*
     hosts: [__COMMUNITY_HOSTS__]
     priority: 150
     plugins:
       # 登录限流「网关那一半」——**分工，不是重复**（与应用层不是同一把锁，数值本就不同）：
-      #   网关（这里）：按 remote_addr 的**粗粒度削峰**，policy=local 各实例独立计数，
+      #   网关（这里）：按 remote_addr 的**粗粒度削峰**，policy=redis 跨实例共享计数，
       #                 目的是把洪水挡在应用之前；无法做账号级归因。
       #   应用（LKM_LOGIN_*，见 app/core/config.py）：**账号级精确锁定**——用户名级 +
       #                 真实 IP 级（经 X-Real-IP）Redis 滑动窗口，跨实例共享，才会真正锁账号。
@@ -379,7 +391,7 @@ routes:
   # ⚠️ proxy-rewrite 写法非法会让**整条路由不加载**（APISIX schema 校验失败），改动后必须
   #    查路由是否生效（见 DEPLOYMENT「LKM Bot」一节的验证步骤）。
   # 登录写面限流「网关那一半」，分工同社群站 auth-login：这里按 remote_addr 粗粒度削峰
-  # （policy=local 各实例独立计数，把洪水挡在应用前）；面板另有应用内令牌桶
+  # （policy=redis 跨实例共享计数，把洪水挡在应用前）；面板另有应用内令牌桶
   # （bot/dashboard/server.py）。不挂 cors：同源面板用不到，且 cors 插件在
   # allow_credential=true 下禁 `*`，多挂一处就多一处「整条路由校验失败不加载」的面。
   - id: bot-auth-login

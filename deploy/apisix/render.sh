@@ -23,9 +23,8 @@
 # 域名只需在 APISIX_COMMUNITY_DOMAINS 一处改，hosts 与 CORS 来源一并跟随——此前这两者在
 # 模板里各硬编码 12+8 处，改域名必漏。（官网域已迁出为独立部署，不再由本网关承载。）
 # - 缺证书时生成自签占位（CN=域名，1 天有效），保证 APISIX 冷启动即有证书可起。
-# - 每 6h 重渲染一次：既拾取 certbot 续期后的新证书，也顺带触发 APISIX reload 重新解析
-#   upstream DNS（standalone 静态解析，重启后容器 IP 变化靠此刷新）。
-# - 渲染失败（awk/sed 异常）不覆盖上一版 good config（tmp + mv 原子替换）。
+# - 每 30s 观察证书/公钥/模板变化，变化后重渲染；另保留 6h 周期刷新。
+# - 先生成并校验临时产物，再同 inode 发布，兼容单文件挂载。
 set -e
 
 # 社区域名（承载 /api、/graphql、前台与后台认证面；官网域已迁至独立服务器，不在此处）
@@ -69,6 +68,10 @@ JWT_COOKIE="${APISIX_JWT_COOKIE:-admin_session}"
 REDIS_MASTER="${APISIX_REDIS_MASTER:-redis}"
 # APISIX_RENDER_ONCE=1 → 只渲染一次后退出（测试用；生产默认常驻循环）
 RENDER_ONCE="${APISIX_RENDER_ONCE:-0}"
+CERT_CHECK_INTERVAL="${APISIX_CERT_CHECK_INTERVAL:-30}"
+case "$CERT_CHECK_INTERVAL" in
+    ''|*[!0-9]*|0) echo '[apisix-render] APISIX_CERT_CHECK_INTERVAL must be positive' >&2; exit 1 ;;
+esac
 
 # 两个请求体上限会原样落进 YAML 标量，非数字会让整条路由校验失败（APISIX 静默拒载），
 # 故在渲染前先拦住；子路径前缀缺 `/` 会让 proxy-rewrite 正则匹配不到，路由空转而只表现为 404
@@ -283,7 +286,20 @@ render_once() {
     echo "[apisix-render] rendered $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
+input_fingerprint() {
+    for watched in "$SRC" "$SRC_CONFIG" "$JWT_PUBLIC_KEY_FILE"; do
+        [ -n "$watched" ] || continue
+        if [ -r "$watched" ]; then cksum "$watched"; else printf '%s:missing\n' "$watched"; fi
+    done
+    for watched_domain in $DOMAINS; do
+        for watched in "$CERT_ROOT/$watched_domain/fullchain.pem" "$CERT_ROOT/$watched_domain/privkey.pem"; do
+            if [ -r "$watched" ]; then cksum "$watched"; else printf '%s:missing\n' "$watched"; fi
+        done
+    done
+}
+
 for d in $DOMAINS; do ensure_selfsigned "$d"; done
+initial_fingerprint=$(input_fingerprint)
 # 先取退出码（`if ! render_once; then rc=$?` 里的 $? 是取反后的状态，会拿到 0）
 render_rc=0
 render_once || render_rc=$?
@@ -302,9 +318,20 @@ if [ "$RENDER_ONCE" = "1" ]; then
     exit "$render_rc"
 fi
 
+previous=
+[ "$render_rc" -ne 0 ] || previous=$initial_fingerprint
+last_render=$(date +%s)
 while :; do
-    sleep 21600
-    for d in $DOMAINS; do ensure_selfsigned "$d"; done
-    # 周期重渲染失败不致命：保留上一版配置，6h 后重试
-    render_once || true
+    # Projected Secrets update their symlink targets without restarting a Pod.
+    # Each gateway watches its own mounted certificate pair and JWT public key.
+    sleep "$CERT_CHECK_INTERVAL"
+    current=$(input_fingerprint)
+    now=$(date +%s)
+    if [ "$current" != "$previous" ] || [ "$((now - last_render))" -ge 21600 ]; then
+        for d in $DOMAINS; do ensure_selfsigned "$d"; done
+        if render_once; then
+            previous=$current
+            last_render=$now
+        fi
+    fi
 done

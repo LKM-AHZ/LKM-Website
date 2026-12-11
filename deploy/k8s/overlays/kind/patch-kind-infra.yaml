@@ -29,6 +29,13 @@ metadata:
   name: postgres
 spec:
   replicas: 1
+  template:
+    spec:
+      containers:
+        - name: postgres
+          env:
+            - name: LKM_PG_SYNCHRONOUS_MODE
+              value: "false"
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

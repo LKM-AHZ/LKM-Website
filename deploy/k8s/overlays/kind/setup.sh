@@ -93,7 +93,7 @@ echo "== 建命名空间（Secret/TLS 要先落进来，故先于 apply -k）"
 echo "== 生成 Secret 与 TLS 证书"
 # POSIX sh 没有 pipefail：生成器失败时管道退出码由 kubectl 决定，半份文档还会被 apply 进去，
 # 后续 Pod 因缺 Secret 反复 CrashLoop。故先捕获输出、显式校验非空。
-for gen in deploy/k8s/gen-secret.sh deploy/k8s/gen-tls.sh; do
+for gen in deploy/k8s/gen-secret.sh deploy/k8s/gen-tls.sh deploy/k8s/gen-backup-tls.sh; do
     if ! out="$(sh "$gen")" || [ -z "$out" ]; then
         echo "!! $gen 生成失败（或以空输出退出），终止" >&2
         exit 1

@@ -1,0 +1,9 @@
+# Optional production entry point with cert-manager-managed certificate renewal.
+# Configure the site domains and a working letsencrypt-prod ClusterIssuer first.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: lkm
+resources:
+  - ../rabbitmq
+components:
+  - ../../components/cert-manager
