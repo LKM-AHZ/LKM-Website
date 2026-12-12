@@ -60,6 +60,8 @@ spec:
       app.kubernetes.io/name: backend
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: backend
         app.kubernetes.io/component: app
@@ -137,14 +139,14 @@ spec:
             periodSeconds: 5
             failureThreshold: 60
       volumes:
-        # 博客 git 仓库（blog_repos）+ files_store 存量迁移源。
+        # files_store 存量迁移源及文件归档。博客正文和版本均在 PG。
         # 与 jobs/points worker 共享同一块卷，故用独立 PVC 而非 volumeClaimTemplates。
         - name: data
           persistentVolumeClaim:
             claimName: lkm-backend-data
 ---
-# 共享数据卷：backend 与 4 个 worker 都要挂 /data（blog_repos 同卷同路径）。
-# accessModes=ReadWriteMany：backend 多副本 + 4 个 worker 跨节点共享 blog_repos。
+# 共享文件数据卷：保留存量文件迁移源与文件归档。
+# accessModes=ReadWriteMany：backend 和文件 worker 跨节点共享存量文件。
 # 需集群提供 RWX StorageClass（Longhorn share-manager / CephFS / HA NFS）；
 # 用 RWO 时后调度的 Pod 会卡在 ContainerCreating，且多副本写同一仓库会损坏。
 apiVersion: v1

@@ -4,9 +4,3 @@ kind: HorizontalPodAutoscaler
 metadata:
   name: backend
 $patch: delete
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: auth
-$patch: delete

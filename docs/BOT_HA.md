@@ -1,6 +1,6 @@
 # Bot 高可用交付与切换
 
-Bot 高可用代码覆盖 PostgreSQL 主库与迁移链、共享知识库/交互卡片/按钮状态、Redis 票据和限流、可恢复会话、跨副本 WebChat 响应、适配器与 Cron/Life 选主，以及生产双副本部署。**本次仅编写代码和更新依赖锁文件，没有运行测试、检查、构建、清单渲染、迁移或故障演练，也没有部署。** 上线验收尚未完成。
+Bot 高可用代码覆盖 PostgreSQL 主库与迁移链、共享知识库/交互卡片/按钮状态、Redis 票据和限流、可恢复会话、跨副本 WebChat 响应、适配器与 Cron/Life 选主，以及生产双副本部署。**前批次仅编写代码和更新依赖锁文件；2026-12-12 按新要求开始全量测试，并修复发现的问题。尚未部署或执行生产故障演练。** 上线验收尚未完成。
 
 ## 运行边界
 
@@ -62,7 +62,7 @@ WebSocket 仍由建立连接的 Pod 持有。连接状态和响应路由登记�
 
 生产通过根 `.github/workflows/release.yml` 发布，需要额外设置 `REGISTRY_BOT_IMAGE`。工作流按根 gitlink 检出 Bot，源码门禁通过后构建独立 Bot 镜像，创建 schema version 2 的 service/auth/bot 三镜像 bundle。发布顺序为依赖、MinIO 初始化、auth/biz/bot 迁移、应用滚动与就绪等待。历史 version 1 bundle 只兼容不包含启用 Bot 的旧清单。
 
-Bot 固定初始 2 副本，HPA 2–6，滚动发布 `maxUnavailable=0`、PDB 至少保留 1 副本，并要求跨节点调度。kind 保持 Bot 0 副本；单节点不承担高可用验收。
+Bot 固定初始 2 副本，HPA 2–6，滚动发布 `maxUnavailable=1,maxSurge=0`（先替换一个副本，无需额外空闲节点）、PDB 至少保留 1 副本，并要求跨节点调度。kind 保持 Bot 0 副本；单节点不承担高可用验收。Pod 按节点均匀分散，反亲和改为偏好，允许三节点运行 6 副本；拓扑分散遵守节点 taint，节点退出后在剩余可调度节点继续分散。扩容仍受实际 CPU/内存容量限制。
 
 ## 旧 SQLite 搬迁
 

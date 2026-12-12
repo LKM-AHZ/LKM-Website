@@ -529,14 +529,14 @@ Expected: PASS。
 - `async def platform_admin_names(platform: str) -> tuple[str, ...]`：返回该平台 `status=active`、`role_name=platform:admin` 的 `platform_user_id` 列表。
 - `def clear_cache() -> None`
 
-返回快照至少含 `registered/status/roles/permissions`。缓存 TTL 60s、上限 4096 项。未配置 `LKM_AUTH_BASE_URL`/`LKM_AUTH_INTERNAL_TOKEN` 抛 `AuthzUnavailable`。
+返回快照至少含 `registered/status/roles/permissions`。缓存 TTL 60s、上限 4096 项；过期刷新失败即拒绝，不延长旧权限有效期。未配置 `LKM_AUTH_BASE_URL`/`LKM_AUTH_INTERNAL_TOKEN` 抛 `AuthzUnavailable`。
 
 - [ ] **Step 1: 写失败测试**
 
 - 首次调用发请求，第二次同键命中缓存；
 - 未注册账号原样返回 `registered=False`；
 - 4096 上限触发淘汰最旧项；
-- 未配置抛 `AuthzUnavailable`；5xx 时若有缓存返回旧快照，无缓存才抛；
+- 未配置抛 `AuthzUnavailable`；缓存超过 60s 后，5xx 必须拒绝，不继续复用旧权限；
 - `platform_key` 映射。
 
 - [ ] **Step 2: 跑测试确认失败**
@@ -669,7 +669,7 @@ Expected: FAIL。
 
 - SSO 交换：`payload["sub"]` 作为 user_id，`payload["username"]` 作为显示名。
 - 登录分支：`verify_community_account` 返回的 `user_id` 传入 `generate_jwt`。
-- `require_scope` 的权限判定结果按 uid 缓存 60s；`resolve_user` 失败 → 503。
+- `require_scope` 的权限判定结果按 uid 缓存 60s；`resolve_user` 网络/5xx 故障 → 503，AUTH 业务拒绝保留对应 4xx；缓存过期后不复用旧权限。
 - 新增 `GET /api/v1/auth/permissions` 返回 `{"permissions": [...]}` 供面板隐藏菜单。
 
 - [ ] **Step 4: 跑测试确认通过**
@@ -706,7 +706,7 @@ Expected: FAIL，404。
 
 - [ ] **Step 3: 实现**
 
-新增 router 并入 `child_routers`；代理使用 `authz` 同一套 base URL/token；错误映射 401/403/409/503。
+新增 router 并入 `child_routers`；代理使用 `authz` 同一套 base URL/token；错误映射保留 AUTH 的 400/401/403/404/409/422；网络/5xx 故障映射为 503。
 
 - [ ] **Step 4: 跑测试确认通过**
 

@@ -174,7 +174,7 @@ def test_migration_and_runtime_modes(overlays):
 
 
 @pytest.mark.parametrize("overlay", ["kind", "prod", "rabbitmq"])
-def test_shared_repo_volume_and_avatar_storage(overlays, overlay):
+def test_shared_file_volume_and_avatar_storage(overlays, overlay):
     docs = overlays[overlay]
     config = resources(docs, "ConfigMap")["lkm-config"]["data"]
     pvc = resources(docs, "PersistentVolumeClaim")["lkm-backend-data"]
@@ -182,7 +182,6 @@ def test_shared_repo_volume_and_avatar_storage(overlays, overlay):
     assert pvc["spec"]["accessModes"] == [mode]
     if overlay != "kind":
         assert pvc["spec"]["storageClassName"] == "longhorn"
-    assert config["LKM_BLOG_REPO_DIR"] == "/data/blog_repos"
     assert config["LKM_REDIS_URL"] or config.get("LKM_REDIS_SENTINEL_HOSTS")
     deployments = resources(docs, "Deployment")
     for name in ("backend", "worker", "worker-points-reward",
@@ -1035,10 +1034,11 @@ def test_bot_ha_requires_shared_storage_keys_and_its_own_migration_gate(overlays
         docs = overlays[overlay]
         bot = resources(docs, "Deployment")["lkmbot"]
         assert bot["spec"]["replicas"] == 2
-        assert bot["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"] == 0
+        assert bot["spec"]["strategy"]["rollingUpdate"] == {"maxUnavailable": 1, "maxSurge": 0}
         pod = bot["spec"]["template"]["spec"]
         assert pod["terminationGracePeriodSeconds"] == 90
-        assert pod["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+        assert pod["affinity"]["podAntiAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
+        assert pod["topologySpreadConstraints"][0]["maxSkew"] == 1
         assert resources(docs, "PersistentVolumeClaim")["lkmbot-shared-data"]["spec"]["accessModes"] == ["ReadWriteMany"]
         env = {item["name"]: item for item in pod["containers"][0]["env"]}
         assert env["LKM_BOT_HA"]["value"] == "true"

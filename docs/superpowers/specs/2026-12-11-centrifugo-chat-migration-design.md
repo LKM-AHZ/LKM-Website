@@ -1,7 +1,7 @@
 # 聊天栈迁移：Tinode → Centrifugo
 
 - 日期：2026-12-11
-- 状态：范围已确认，待批准
+- 状态：主体实现已写入（2026-12-12），未运行检查、迁移或割接，待验收
 - 前置：`2026-12-11-ha-horizontal-scaling-design.md`（Redis/PG/APISIX 的 HA 基础）
 - 已确认：旧客户端可强升级；推送补 FCM/APNs；全量历史迁移；E2EE 隐私模型不变；
   **不做 Tinode 3 节点过渡，直接切 Centrifugo**（迁移期间聊天不在 HA SLA 内）
@@ -16,7 +16,7 @@
 
 **必须明确**：Centrifugo 只是传输层。消息持久化、历史、seq、会话、成员、ACL、已读、
 离线补拉、撤回、presence 语义、推送都要 LKM 自己实现。这是一次聊天域重写，
-不是换容器。现有 Tinode 3 节点集群只作为过渡期方案。
+不是换容器。按已确认决定，不部署 Tinode 3 节点过渡。
 
 ## 2. 现状与迁移面
 
@@ -40,7 +40,7 @@
 | Topic/订阅/ACL | Tinode | 后端 room/member + 订阅 token |
 | 成员增删/踢人 | Tinode + 部分后端 | 后端统一，事件广播 |
 | 已读/未读游标 | Tinode note | 后端 `read_cursors` |
-| presence/typing | Tinode info/pres | Centrifugo 连接 webhook + 房间事件 |
+| presence/typing | Tinode info/pres | Centrifugo presence API + join/leave + TTL 心跳 |
 | 撤回/墓碑 | Tinode | 后端 tombstone + 事件 |
 | 离线补拉 | Tinode sync | 后端 `/chat/sync` + seq 游标 |
 | 聊天离线推送 | Tinode push 关闭 | 新增：worker 消费消息事件 → 推送 |
@@ -53,7 +53,7 @@
 ```
 桌面端 ──WS──> APISIX ──> Centrifugo ×2+（Redis engine）
    │                         ▲
-   │ REST/GraphQL            │ publish / disconnect / presence webhook
+   │ REST/GraphQL            │ publish / disconnect / presence API
    └──────────> backend ─────┘
                    │
              PostgreSQL（会话/消息/游标/墓碑）
@@ -104,8 +104,8 @@
 - Redis engine：独立 `redis-realtime`（Sentinel HA），与 `redis-core` 隔离，
   避免聊天 pub/sub 影响锁/限流。
 - APISIX 新增 `/connection/*`（WS）与必需的 client 端点；旧 `/v0/*` 在切换期保留。
-- 连接 webhook（connect/disconnect）→ backend 更新 Redis 在线集；
-  presence 最终一致（节点异常后最多约 1 分钟残留，与 Centrifugo 语义一致）。
+- presence API 查询 + 房间 join/leave + 认证客户端 TTL 心跳维护在线状态；
+  OSS 不提供 disconnect webhook，节点异常后依靠过期收敛，窗口需演练验证。
 - 客户端 SDK：官方 `centrifuge` Dart 包（无 v1，锁具体版本；内部 protobuf）。
   若包不满足（鸿蒙/Web），用现有 `web_socket_channel` 写最小客户端，协议 JSON。
 
@@ -125,8 +125,7 @@
 
 - 发送方：复用 notification worker，新增 FCM HTTP v1（Android/Web）与 APNs
   token-based（iOS）发送器；华为推送保持现状。
-- 触发：消息事件 → 收件人设备；**跳过有活跃 Centrifugo 连接的设备**（连接/断开
-  webhook 维护 Redis 在线集）；私聊与 @提及默认推送，群聊普通消息遵循用户
+- 触发：消息事件 → 收件人设备；**跳过有活跃 Centrifugo 连接的设备**（presence API 和安装 ID 区分设备）；私聊与 @提及默认推送，群聊普通消息遵循用户
   `notify_level` / 免打扰设置。
 - E2EE 消息推送只带「新消息」占位与会话 id，不带正文；非 E2EE 是否带预览按用户设置。
 - 凭据前提：FCM service account JSON、APNs `.p8` + key id/team id 进 Secret；
@@ -254,8 +253,7 @@
 - Centrifugo v6 + 官方 `centrifuge` Dart SDK，锁具体版本。
 - 独立 `redis-realtime`，不与锁/限流共用实例。
 - 不做双写；割接窗口 + 版本门禁 + Tinode 只读回滚。
-- 过渡期：Centrifugo 迁移完成前，若需要聊天 HA，先按 HA 设计跑 Tinode 3 节点
-  （实验特性）；Centrifugo 上线后即移除。
+- 过渡期：不部署 Tinode 3 节点；迁移与验收完成前聊天不计入 HA SLA。
 
 已确认的决定：
 
@@ -271,3 +269,11 @@
 - FCM service account、APNs `.p8`/key id/team id、华为推送凭据进入 Secret；
 - 各客户端分发渠道的强升级通道可用；
 - 目标 PG 存储容量足以容纳全量历史（含索引与备份）。
+
+
+## 9. 实现交付说明（2026-12-12）
+
+主体实现、迁移工具与部署阶段已写入，实际验证和割接尚未执行。
+协议落地采用同一 UUID subject 的连接/订阅 JWT、connection-bound 房间 token、
+X-API-Key HTTP API，以及 presence API/join-leave/TTL 心跳；不依赖 OSS 不提供的断开 webhook。
+完整交付说明、操作顺序、回滚边界与未执行验收见 [CHAT_CUTOVER](../../CHAT_CUTOVER.md)。

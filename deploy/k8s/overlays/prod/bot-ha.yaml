@@ -8,6 +8,7 @@ metadata:
 spec:
   scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: lkmbot }
   minReplicas: 2
+  # Even node spread supports multiple replicas per node without a surge slot.
   maxReplicas: 6
   behavior:
     scaleUp:

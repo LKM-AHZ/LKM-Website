@@ -5,6 +5,10 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
+  LKM_CHAT_TRANSPORT: tinode
+  LKM_CHAT_WRITES_ENABLED: "false"
+  LKM_CENTRIFUGO_URL: http://centrifugo:8000
+  LKM_CENTRIFUGO_ALLOWED_ORIGINS: 'http://localhost:3000'
   name: lkm-config
 data:
   LKM_ENV: production
@@ -37,7 +41,6 @@ data:
   # 多副本：迁移由独立 Job 执行，应用只校验 schema。
   LKM_USE_ALEMBIC: "true"
   LKM_MIGRATE_ON_START: "false"
-  LKM_BLOG_REPO_DIR: /data/blog_repos
   LKM_FILES_STORE_DIR: /data/files_store
   LKM_STORAGE_BACKEND: s3
   LKM_FILES_CLAMAV_ADDRESS: clamav:3310

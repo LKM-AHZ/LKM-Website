@@ -230,6 +230,18 @@ routes:
       service_name: "auth__UPSTREAM_SUFFIX__:8001"
       pass_host: pass
 
+  # Only the client websocket is exposed. Centrifugo /api and /metrics stay internal.
+  - id: chat-centrifugo
+    uri: /connection/websocket
+    hosts: [__COMMUNITY_HOSTS__]
+    priority: 113
+    enable_websocket: true
+    upstream:
+      type: roundrobin
+      discovery_type: dns
+      service_name: "centrifugo__UPSTREAM_SUFFIX__:8000"
+      pass_host: pass
+
   # ── Tinode 聊天服务 → tinode:6060（HTTP API + WebSocket）──
   # 客户端协议见 Tinode 文档：HTTP 在 /v0/*，实时通道 /v0/channels（WS upgrade）。
   # 认证由 Tinode 回调 auth 的 REST 桥完成；网关只做转发，不解析 Tinode token。
@@ -240,6 +252,7 @@ routes:
     priority: 112
     enable_websocket: true
     plugins:
+      # __CHAT_GATE_SECTION__
       client-control:
         max_body_size: __MAX_BODY_SIZE__
       cors:

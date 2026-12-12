@@ -1,0 +1,26 @@
+{
+  "client": {
+    "subscription_token": {"enabled": true},
+    "allowed_origins": []
+  },
+  "channel": {
+    "namespaces": [
+      {
+        "name": "room", "presence": true,
+        "join_leave": true, "force_push_join_leave": true,
+        "allow_presence_for_subscriber": true,
+        "history_size": 100, "history_ttl": "300s",
+        "force_recovery": true
+      },
+      {
+        "name": "user", "presence": true,
+        "history_size": 100, "history_ttl": "300s",
+        "force_recovery": true
+      }
+    ]
+  },
+  "engine": {"type": "redis"},
+  "health": {"enabled": true},
+  "prometheus": {"enabled": true},
+  "shutdown": {"timeout": "30s"}
+}

@@ -76,7 +76,7 @@
 | 应用 | `/metrics` 无 multiprocess；`metrics_relay` 每个 API 副本重复累加远端快照 | `app/metrics_relay.py:196-248` |
 | 应用 | 权限负缓存 60s 在进程内 | `app/permission_http.py` |
 | 应用 | auth 头像默认 local 存储，且 compose 容器未挂数据卷 | `LKM-auth/auth/config.py:478`、`auth/service.py:83` |
-| 应用 | backend 的 blog git 仓库、备份/归档依赖本地 `/data`；多副本并发写 git 会损坏 | `docker-compose.yml:712,790-793` |
+| 应用 | 存量文件迁移与归档仍依赖共享 `/data`；博客已调整为 PG 正文和版本 | `docker-compose.yml:712,790-793` |
 | 依赖 | PG/TimescaleDB 单实例、无副本 | `deploy/k8s/base/infra/postgres.yaml:31` |
 | 依赖 | Redis 单实例，承担锁/限流/WS/缓存/选主 | `LKM-service/app/redis.py` |
 | 依赖 | 消息总线单 broker（k8s Pulsar standalone；compose RabbitMQ 单容器） | `deploy/k8s/base/infra/pulsar.yaml:61`、`overlays/rabbitmq/rabbitmq.yaml` |
@@ -189,7 +189,7 @@
 **共享文件**
 
 - backend `/data` 与 Tinode media 放 RWX（Longhorn share-manager / CephFS）。
-- blog git 仓库继续放 RWX，但所有写操作加 Redis 仓库级锁；备份/归档迁到 MinIO 生命周期策略。
+- 博客正文与追加式版本统一存 PG，保存/恢复/发布使用版本 CAS，移除 Git 与仓库锁；存量文件迁移源保留共享卷，备份/归档迁到 MinIO 生命周期策略。
 
 **MinIO**
 

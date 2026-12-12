@@ -11,6 +11,7 @@ patches:
   - path: delete-pulsar-statefulset.yaml
   - path: patch-bus.yaml
   - path: delete-web-hpa.yaml
+  - path: delete-auth-hpa.yaml
   - target:
       kind: Deployment
       name: prometheus

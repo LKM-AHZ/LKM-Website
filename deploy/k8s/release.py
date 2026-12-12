@@ -284,6 +284,9 @@ def read_secret(name: str) -> dict[str, str]:
                 "RABBITMQ_DEFAULT_USER", "RABBITMQ_DEFAULT_PASS", "LKM_RABBITMQ_URL",
                 "LKM_LIVEKIT_API_KEY", "LKM_LIVEKIT_API_SECRET", "LIVEKIT_KEYS",
                 "LKM_BOT_DATABASE_URL", "LKM_BOT_DASHBOARD_JWT_SECRET",
+                "LKM_CENTRIFUGO_TOKEN_SECRET", "LKM_CENTRIFUGO_SUBSCRIPTION_SECRET",
+                "LKM_CENTRIFUGO_API_KEY",
+                "LKM_APNS_KEY_ID", "LKM_APNS_TEAM_ID", "LKM_APNS_BUNDLE_ID",
             }
         }
     except (binascii.Error, UnicodeError, ValueError, TypeError):
@@ -396,6 +399,72 @@ def ensure_bot(apps: list[dict]) -> None:
         raise RuntimeError("Bot HA requires a PostgreSQL LKM_BOT_DATABASE_URL Secret")
     if len(secret.get("LKM_BOT_DASHBOARD_JWT_SECRET", "")) < 32:
         raise RuntimeError("Bot HA requires a shared dashboard JWT secret of at least 32 characters")
+
+
+def ensure_blog_storage(apps: list[dict]) -> None:
+    """The repository-name rename requires stopping old business processes first."""
+    marker = "lkm.dev/blog-storage"
+    for desired in apps:
+        if desired["kind"] != "Deployment":
+            continue
+        annotations = desired["spec"]["template"]["metadata"].get("annotations", {})
+        if annotations.get(marker) != "postgres-v1":
+            continue
+        name = desired["metadata"]["name"]
+        current = read_resource("deployment", name)
+        if not current:
+            continue
+        current_marker = current.get("spec", {}).get("template", {}).get(
+            "metadata", {}
+        ).get("annotations", {}).get(marker)
+        if current_marker == "postgres-v1":
+            continue
+        if (current.get("spec", {}).get("replicas", 1)
+                or current.get("status", {}).get("replicas", 0)):
+            raise RuntimeError(
+                f"Stop legacy business deployment {name} before blog PG migration; "
+                "follow docs/BLOG_POSTGRES.md and pause its autoscaler first"
+            )
+
+
+def ensure_chat(docs: list[dict]) -> None:
+    config = next((r.get("data", {}) for r in docs if r["kind"] == "ConfigMap" and r["metadata"]["name"] == "lkm-config"), {})
+    if config.get("LKM_CHAT_TRANSPORT") != "centrifugo":
+        return
+    realtime = next((r for r in docs if r["kind"] == "Deployment" and r["metadata"]["name"] == "centrifugo"), None)
+    if realtime is None or realtime["spec"].get("replicas", 1) < 2:
+        raise RuntimeError("PG chat requires at least two Centrifugo replicas")
+    secret = read_secret("lkm-secrets")
+    for key in ("LKM_CENTRIFUGO_TOKEN_SECRET", "LKM_CENTRIFUGO_SUBSCRIPTION_SECRET", "LKM_CENTRIFUGO_API_KEY"):
+        if len(secret.get(key, "")) < 32:
+            raise RuntimeError(f"Chat requires {key} with at least 32 characters")
+    gateway = next((r.get("data", {}) for r in docs if r["kind"] == "ConfigMap" and r["metadata"]["name"] == "lkm-gateway-config"), {})
+    tinode = next((r for r in docs if r["kind"] == "StatefulSet" and r["metadata"]["name"] == "tinode"), None)
+    if tinode is None or tinode["spec"].get("replicas", 1) != 0:
+        raise RuntimeError("PG chat requires Tinode replicas=0; dual writers are forbidden")
+    if gateway.get("LKM_CHAT_GATEWAY_PHASE") not in {"frozen", "cutover"}:
+        raise RuntimeError("PG chat requires a frozen or cutover legacy gateway")
+    if config.get("LKM_CHAT_WRITES_ENABLED", "false").lower() != "true":
+        return
+    if gateway.get("LKM_CHAT_GATEWAY_PHASE") != "cutover":
+        raise RuntimeError("PG writes require the old-client 426 gate")
+    for key in ("LKM_APNS_KEY_ID", "LKM_APNS_TEAM_ID", "LKM_APNS_BUNDLE_ID"):
+        if not secret.get(key):
+            raise RuntimeError(f"Chat cutover requires {key}")
+    credentials = read_resource("secret", "lkm-chat-push")
+    if not credentials or not all(credentials.get("data", {}).get(key) for key in ("fcm.json", "apns.p8")):
+        raise RuntimeError("Chat cutover requires the FCM/APNs file Secret")
+    current = read_resource("statefulset", "tinode")
+    if current and (current.get("spec", {}).get("replicas", 1) or current.get("status", {}).get("replicas", 0)):
+        raise RuntimeError("Stop Tinode before final import and cutover")
+    record = read_resource("configmap", "lkm-chat-cutover-record")
+    data = record.get("data", {}) if record else {}
+    checksum = data.get("import_report_sha256", "")
+    if len(checksum) != 64 or any(c not in "0123456789abcdef" for c in checksum):
+        raise RuntimeError("Chat cutover requires an import report checksum")
+    for key in ("client_release", "rehearsal_reference", "source_snapshot", "completed_at"):
+        if not data.get(key, "").strip():
+            raise RuntimeError(f"Chat cutover record is missing {key}")
 
 
 def ensure_shared_volume(docs: list[dict]) -> None:
@@ -578,6 +647,8 @@ def deploy(
         ensure_stateful_transitions(infra)
         ensure_livekit(infra)
         ensure_bot(apps)
+        ensure_blog_storage(apps)
+        ensure_chat(docs)
         ensure_shared_volume(docs)
         ensure_autoscalers(apps)
         if overlay == "kind":
@@ -611,7 +682,7 @@ def deploy(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("overlay", choices=("kind", "prod", "rabbitmq", "rabbitmq-tls"))
+    parser.add_argument("overlay", choices=("kind", "prod", "rabbitmq", "rabbitmq-tls", "chat-migration", "chat-cutover"))
     parser.add_argument("--bundle", type=Path, help="固定源码与双镜像 digest 的发布清单")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="发布到当前 kubectl 上下文")

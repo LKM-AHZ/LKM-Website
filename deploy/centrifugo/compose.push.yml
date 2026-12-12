@@ -1,0 +1,9 @@
+# Compose override, only when provider credentials have been supplied.
+services:
+  worker-notification:
+    environment:
+      LKM_FCM_SERVICE_ACCOUNT_FILE: /etc/lkm/chat-push/fcm.json
+      LKM_APNS_PRIVATE_KEY_FILE: /etc/lkm/chat-push/apns.p8
+    volumes:
+      - ${LKM_FCM_SERVICE_ACCOUNT_FILE:?provide host FCM file}:/etc/lkm/chat-push/fcm.json:ro
+      - ${LKM_APNS_PRIVATE_KEY_FILE:?provide host APNs file}:/etc/lkm/chat-push/apns.p8:ro

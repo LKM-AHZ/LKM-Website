@@ -1,0 +1,80 @@
+# Prepared alongside Tinode; no public cutover or write enablement in base.
+apiVersion: v1
+kind: Service
+metadata:
+  name: centrifugo
+  labels:
+    app.kubernetes.io/name: centrifugo
+    app.kubernetes.io/component: infra
+spec:
+  selector:
+    app.kubernetes.io/name: centrifugo
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: centrifugo
+  labels:
+    app.kubernetes.io/name: centrifugo
+    app.kubernetes.io/component: infra
+spec:
+  replicas: 0
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app.kubernetes.io/name: centrifugo}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: centrifugo
+        app.kubernetes.io/component: infra
+    spec:
+      terminationGracePeriodSeconds: 45
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: centrifugo}
+      containers:
+        - name: centrifugo
+          image: centrifugo/centrifugo:v6.6.2
+          args: [centrifugo, -c, /etc/centrifugo/config.json]
+          ports:
+            - {name: http, containerPort: 8000}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: '2', memory: 1Gi}
+          env:
+            - name: CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: lkm-secrets, key: LKM_CENTRIFUGO_TOKEN_SECRET}}
+            - name: CENTRIFUGO_CLIENT_SUBSCRIPTION_TOKEN_HMAC_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: lkm-secrets, key: LKM_CENTRIFUGO_SUBSCRIPTION_SECRET}}
+            - name: CENTRIFUGO_HTTP_API_KEY
+              valueFrom: {secretKeyRef: {name: lkm-secrets, key: LKM_CENTRIFUGO_API_KEY}}
+            - name: CENTRIFUGO_CLIENT_ALLOWED_ORIGINS
+              valueFrom: {configMapKeyRef: {name: lkm-config, key: LKM_CENTRIFUGO_ALLOWED_ORIGINS}}
+            - name: CENTRIFUGO_ENGINE_REDIS_ADDRESS
+              value: redis+sentinel://rfs-redis-realtime:26379?sentinel_master_name=mymaster
+          volumeMounts:
+            - {name: config, mountPath: /etc/centrifugo, readOnly: true}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+      volumes:
+        - name: config
+          configMap: {name: centrifugo-config}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: centrifugo}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: centrifugo}

@@ -212,6 +212,23 @@ jwt_sections() {
     echo "[apisix-render] 网关 JWT 验签已启用（consumer=$JWT_CONSUMER alg=RS256）"
 }
 
+chat_gate_section() {
+    gate_output="$1"
+    : > "$gate_output"
+    case "${LKM_CHAT_GATEWAY_PHASE:-legacy}" in
+        legacy) return 0 ;;
+        frozen) gate_status=503; gate_message='Chat migration in progress' ;;
+        cutover) gate_status=426; gate_message='Upgrade required: install the current client' ;;
+        *) echo '[apisix-render] invalid LKM_CHAT_GATEWAY_PHASE' >&2; return 1 ;;
+    esac
+    cat > "$gate_output" <<GATE
+      serverless-pre-function:
+        phase: access
+        functions:
+          - 'return function() ngx.status=$gate_status; ngx.header["Content-Type"]="application/json"; ngx.say([[{"error":"$gate_message","upgrade_url":"/"}]]); return ngx.exit($gate_status) end'
+GATE
+}
+
 render_once() {
     # 片段文件用 mktemp：可猜的固定名（容器里 PID 稳定）让任何能写 /tmp 的进程有机会预置
     # 同名文件或符号链接，从而左右被内联进网关配置的内容；同时注册清理 trap，否则崩溃/失败
@@ -219,7 +236,9 @@ render_once() {
     ssl_tmp="$(mktemp /tmp/lkm-apisix-ssls.XXXXXX)"
     jwt_c_tmp="$(mktemp /tmp/lkm-apisix-jwt-consumers.XXXXXX)"
     jwt_r_tmp="$(mktemp /tmp/lkm-apisix-jwt-route.XXXXXX)"
-    trap 'rm -f "$ssl_tmp" "$jwt_c_tmp" "$jwt_r_tmp" "$OUT.tmp" "$OUT_CONFIG.tmp"' EXIT INT TERM
+    chat_g_tmp="$(mktemp /tmp/lkm-apisix-chat-gate.XXXXXX)"
+    trap 'rm -f "$ssl_tmp" "$jwt_c_tmp" "$jwt_r_tmp" "$chat_g_tmp" "$OUT.tmp" "$OUT_CONFIG.tmp"' EXIT INT TERM
+    chat_gate_section "$chat_g_tmp" || return 1
     ssl_block "$ssl_tmp"
     jwt_sections "$jwt_c_tmp" "$jwt_r_tmp"
     # 顺序：先展开标量/列表占位（sed），再整段替换多行占位（awk 读入文件）：
@@ -233,7 +252,7 @@ render_once() {
         -e "s|__BOT_BASE_PATH__|$(esc "$BOT_BASE_PATH")|g" \
         -e "s|__UPSTREAM_SUFFIX__|$(esc "$UPSTREAM_SUFFIX")|g" \
         -e "s|__REDIS_MASTER__|$(esc "$REDIS_MASTER")|g" \
-        "$SRC" | awk -v ssl="$ssl_tmp" -v jwtc="$jwt_c_tmp" -v jwtr="$jwt_r_tmp" '
+        "$SRC" | awk -v ssl="$ssl_tmp" -v jwtc="$jwt_c_tmp" -v jwtr="$jwt_r_tmp" -v chatg="$chat_g_tmp" '
         # 与下面 JWT 两个占位一致地容忍前导空白：模板一旦被缩进，标记匹配不到就会静默少掉
         # 整个 ssls 段（HTTPS 路由没有证书），而残留占位检查对 __SSL_SECTION__ 是豁免的
         /^[[:space:]]*# __SSL_SECTION__$/ {
@@ -244,6 +263,11 @@ render_once() {
         /^# __JWT_CONSUMERS_SECTION__$/ {
             while ((getline line < jwtc) > 0) print line
             close(jwtc)
+            next
+        }
+        /^[[:space:]]*# __CHAT_GATE_SECTION__$/ {
+            while ((getline line < chatg) > 0) print line
+            close(chatg)
             next
         }
         /^[[:space:]]*# __JWT_ROUTE_SECTION__$/ {

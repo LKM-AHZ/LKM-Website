@@ -6,7 +6,7 @@
 * **PostgreSQL**：`pg_dump` 逻辑备份（业务库 + auth 库同实例，一次导出）。
 * **MinIO 对象**：`mc mirror --preserve m/<bucket>`（文件库 + 成员头像），
   先镜像到 minio 容器内 `/tmp` 再 `docker cp` 出来（exec 无法新增挂载，这是可靠路径）。
-* **backend 命名卷**：`tar czf`（含 blog_repos 等）。
+* **backend 命名卷**：`tar czf`（存量文件及归档；博客正文与版本包含在 PG 备份中）。
 
 之所以强调「一条龙」：cheatsheet 的三条命令最容易漏掉 MinIO——而文件全部在对象存储里，
 只备份数据库等于丢文件。

@@ -83,7 +83,7 @@ RabbitMQ 生产入口用 KEDA 为 backend/auth 组合 CPU 与 RPS，沿用同名
 - Redis 主从切换：Sentinel 客户端必须重连到新主，不得静默 fail-open 成无锁。
 - 前置 LB/MetalLB 后的客户端 IP：限流键不能退化成网关节点 IP。
 - `metrics_relay` 多副本重复计数：只能有一个聚合者。
-- RWX `/data` 上 git 仓库的并发写：必须有仓库级锁，否则会损坏。
+- 博客正文和版本由 PG 事务管理；共享文件卷只承担存量文件迁移与归档。
 
 ---
 
@@ -483,30 +483,19 @@ backend/auth 的 Pod 宽限期调为 60 秒，HTTP 排空预算默认 30 秒；�
   `python -m pytest tests/test_k8s_release.py -q`，覆盖 kind、prod 和 rabbitmq。
 - [ ] **Step 3: 演练**：`kubectl delete pod` 任一副本，客户端只有单请求失败或重试成功；滚动发布无 5xx；Job 未完成时 app 不接流量。
 
-### Task 14: 共享存储与 git 仓库锁
+### Task 14: 共享文件存储与 PostgreSQL 博客
 
-**2026-12-11 进度**：已补齐系列创建、删除、push 和对账清理之间的仓库锁。
-复用已有的生产 RWX 卷和 auth S3 配置，为挂载共享目录的 Pod 增加组权限。
-新增用例尚未运行，共享存储及 Redis 切主时的行为待集群演练。
+**2026-12-12 方案调整**：按用户要求移除博客 Git。旧仓库锁、Git HTTP、push 回填、
+孤儿仓库对账和隔离台账退役；正文、目录与追加式版本统一存于 PG。系列写操作使用同一
+PG 行锁，保存/恢复/发布要求 `base_version`；旧版本恢复追加新版本。头像继续使用 S3。
 
-**Files:**
-- Modify: `deploy/k8s/base/app/backend.yaml`（PVC `ReadWriteMany`）
-- Create: `LKM-service/app/modules/blog/locks.py`
-- Modify: `LKM-service/app/modules/blog/git_http.py`
-- Modify: `LKM-service/app/modules/blog/tasks.py`
-- Modify: `LKM-service/app/modules/blog/service.py`、`repository.py`、`git_svc.py`
-- Modify: `deploy/k8s/base/kustomization.yaml`（共享卷组权限）
-- Modify: `deploy/k8s/base/app-config.yaml` / auth（`LKM_STORAGE_BACKEND=s3`）
-- Test: `LKM-service/tests/test_blog_repo_lock.py`
+- [x] 写入 `0007_blog_postgres`：仓库名保留为系列 `slug`，迁移当前 PG 正文作为历史基线。
+- [x] 移除 Git 运行时配置、容器依赖、路由、任务与旧用例。
+- [x] 桌面编辑器接入服务端 CAS、历史分页、预览和恢复；保留本机未保存草稿。
+- [x] 编写 PG 并发首存/编辑、恢复权限、事务回滚和历史级联删除用例。
+- [x] 增加旧业务实例停机迁移门禁、create_all 显式迁移提示及升级手册。
+- [ ] 运行测试、类型/静态检查、契约生成核对与清单渲染。
+- [ ] 归档旧仓库，核对未回填内容，迁移 PG，并执行多副本故障与备份恢复演练。
 
-**Interfaces:**
-- 新增 `repo_lock(repo_id: str) -> AsyncContextManager[None]`，基于 Redis `SET NX EX` +
-  token 释放；git HTTP 与后台任务的所有写操作包在该锁内。
-- auth 头像改 S3，不落本地盘。
-
-- [x] **Step 1: 写并发测试**：同仓互斥、不同仓并行、等待超时、续约丢失、取消和清理竞态。
-- [ ] **Step 2: 运行失败**
-- [x] **Step 3: 实现锁并接入写路径**：验密后入锁，锁内判定属主。清理前重新读取隔离记录和系列，跳过忙碌仓库。
-- [ ] **Step 4: 运行通过；渲染清单验证 RWX + S3 环境变量**。覆盖 service 的
-  `test_blog_repo_lock.py`、`test_blog.py`、`test_blog_git_http.py`、`test_blog_reconcile.py`
-  及根仓库的 `tests/test_k8s_release.py`。
+共享 `/data` 仍保留供存量文件迁移和文件归档使用；博客不再依赖 RWX。当前只写代码，
+未运行检查、迁移、部署或验收。操作边界见 [博客 PG 存储迁移](../../BLOG_POSTGRES.md)。

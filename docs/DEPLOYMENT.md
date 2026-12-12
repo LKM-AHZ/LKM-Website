@@ -1046,3 +1046,18 @@ uv run python -m scripts.migrate_files_to_s3       # 文件库存量
   （`admin_bot_panel_ticket_issued` / `admin_bot_panel_access_denied`）。
 
 - **后台登录后操作报「需要 MFA」**:普通登录免 2FA(产品策略),仅后台危险操作(板块审核等)要求 2FA;通过后信任 1 小时。首次需在后台完成 2FA 设置。
+
+
+## 聊天迁移部署阶段
+
+Centrifugo 相关代码与清单已写入，默认部署继续使用 Tinode。不要仅开启新服务就切换生产聊天。
+`chat-migration` overlay 关闭 Tinode 与新写入，供维护窗口冻结搬迁；`chat-cutover` 要求
+迁移报告/客户端发布/彩排记录及 FCM/APNs 凭据后才开放 PG 写入并返回旧客户端 426。
+具体配置、两条迁移链、客户端构建参数、源只读搬迁、报告与无反向同步的回滚边界见
+[聊天割接手册](CHAT_CUTOVER.md)。本轮没有执行任何检查、数据迁移或部署。
+
+## 博客 PG 存储升级
+
+博客已移除 Git 运行链路，正文和历史版本均存于业务 PG。`0007_blog_postgres` 包含
+列重命名，首次升级必须停旧业务实例并显式迁移，不能混跑旧、新版本。具体接口变更、
+旧仓库归档与回退边界见 [博客 PG 存储与升级](BLOG_POSTGRES.md)。本轮未执行迁移或检查。

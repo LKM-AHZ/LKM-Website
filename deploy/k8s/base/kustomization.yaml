@@ -26,6 +26,7 @@ resources:
   - infra/postgres-backup.yaml
   - infra/redis.yaml
   - infra/tinode.yaml
+  - infra/centrifugo.yaml
   - infra/pulsar.yaml
   # 通话（LiveKit）：可选组件，清单里 replicas: 0 默认不部署
   - infra/livekit.yaml
@@ -55,6 +56,9 @@ resources:
   - gateway/apisix.yaml
 
 configMapGenerator:
+  - name: centrifugo-config
+    files:
+      - ../../centrifugo/config.json
   - name: minio-backup-proxy
     files:
       - ../minio/default.conf

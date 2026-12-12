@@ -10,6 +10,18 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-centrifugo-chat-migration-design.md`
 
+## 实现状态（2026-12-12）
+
+Tasks 1–11 的主体代码、针对性用例及 Task 12 的割接门禁/runbook 已写入工作区。
+**没有运行检查、安装依赖、渲染部署清单、执行 dry-run、真实导入或生产割接。**
+运行/彩排/验收项保持未勾选；本轮未提交 Git。操作入口与边界见 [聊天割接手册](../../CHAT_CUTOVER.md)。
+
+实施时修正的协议冲突：连接与订阅 JWT 都用 LKM UUID 作为 sub，usr account id 保留在业务数据；
+订阅 token 绑定 connection id；Centrifugo HTTP API 使用 X-API-Key；OSS 没有断开 webhook，
+在线状态改用 presence API + join/leave + 有 TTL 的客户端心跳。历史回放只依赖 PG。
+导入器保留实际客户端的 topic:seq id、用户级删除；旧设备 token 在强升级后重注册，旧认证会话不复制。
+Tinode 和旧客户端适配器保留到回滚窗口结束，尚未下线。
+
 ## Global Constraints
 
 - `room_id` 沿用 Tinode topic 字符串；chat account id 沿用 `usr…`；迁移消息保留原 id。
@@ -34,7 +46,7 @@
 
 **Files:**
 - Modify: `LKM-service/app/modules/chat/models.py`
-- Create: `LKM-service/alembic/versions/0005_chat_realtime.py`
+- Create: `LKM-service/alembic/versions/0006_chat_realtime.py`
 - Test: `LKM-service/tests/test_chat_models_realtime.py`
 
 **Interfaces:**
@@ -45,9 +57,9 @@
   `ChatReadCursor`(`room_id`、`account_id`、`read_seq`)。
 - 唯一约束：`(room_id, seq)`、`(room_id, sender_id, client_msg_id)`。
 
-- [ ] **Step 1: 写模型约束测试**：重复 `(room_id, seq)` 报 IntegrityError；重复 client_msg_id 报错。
+- [x] **Step 1: 写模型约束测试**：重复 `(room_id, seq)` 报 IntegrityError；重复 client_msg_id 报错。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 建模型与迁移**（按 0001/0004 的命名风格；不修改已发布迁移）
+- [x] **Step 3: 建模型与迁移**（按 0001/0004 的命名风格；不修改已发布迁移）
 - [ ] **Step 4: 运行通过**：迁移 upgrade/downgrade 在测试库执行。
 
 ### Task 2: 发送消息与 seq/幂等
@@ -63,9 +75,9 @@
   - 同一事务写 `chat_messages` + realtime outbox。
 - `async def recall_message(db, *, room_id, message_id, actor_id) -> ChatMessage`。
 
-- [ ] **Step 1: 写测试**：并发两次发送得到 seq 1/2；相同 client_msg_id 只产生一条。
+- [x] **Step 1: 写测试**：并发两次发送得到 seq 1/2；相同 client_msg_id 只产生一条。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 - [ ] **Step 4: 运行通过**
 
 ### Task 3: 历史、同步、已读
@@ -80,9 +92,9 @@
 - `async def mark_read(db, *, room_id, account_id, seq) -> int`
 - 事件行（reaction/edit/pin/thread/forward/mention）与普通消息同表同 seq，按 `kind` 区分。
 
-- [ ] **Step 1: 写测试**：分页无重叠；sync 只返回每房间游标之后；已读单调不回退。
+- [x] **Step 1: 写测试**：分页无重叠；sync 只返回每房间游标之后；已读单调不回退。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 - [ ] **Step 4: 运行通过**
 
 ### Task 4: 实时 outbox 与 Centrifugo 发布
@@ -96,13 +108,13 @@
 
 **Interfaces:**
 - `async def publish(room_id: str, event: str, payload: dict) -> None`：HTTP POST Centrifugo
-  `/api/publish`，`Authorization: Bearer <api_key>`，Body `{"channel": f"room:{room_id}", ...}`。
+  `/api/publish`，`X-API-Key: <api_key>`，Body `{"channel": f"room:{room_id}", ...}`。
 - `async def enqueue_realtime(db, *, room_id, event, payload) -> None`：同事务写 outbox。
 - worker handler `async def publish_chat_realtime(room_id: str, event: str, payload_json: str) -> None`。
 
-- [ ] **Step 1: 写测试**：payload 形状、URL/头正确；发布失败抛错进入 outbox 重试；重复 event_id 不重复发布。
+- [x] **Step 1: 写测试**：payload 形状、URL/头正确；发布失败抛错进入 outbox 重试；重复 event_id 不重复发布。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现并接入 Task 2/3 的写入路径**
+- [x] **Step 3: 实现并接入 Task 2/3 的写入路径**
 - [ ] **Step 4: 运行通过**
 
 ### Task 5: 连接 token 与订阅 token
@@ -119,14 +131,14 @@
 - auth：`POST /api/v1/auth/centrifugo/connect-token` → `{"token": str, "expires_at": iso}`，
   JWT `sub=<user uuid>`，HMAC `CENTRIFUGO_TOKEN_SECRET`，TTL 5 分钟。
 - backend：`POST /api/v1/chat/rooms/{room_id}/subscription-token` →
-  `{"token": str, "expires_at": iso}`；JWT `sub=<account id>` + `channel="room:<id>"`，
+  `{"token": str, "expires_at": iso}`；JWT `sub=<user uuid>` + `channel="room:<id>"`，
   HMAC `CENTRIFUGO_SUBSCRIPTION_SECRET`；先校验成员/封禁。
 - 被踢/封禁：`async def ensure_unsubscribed(room_id, account_id)` 调 Centrifugo API
   `unsubscribe`/`disconnect`。
 
-- [ ] **Step 1: 写测试**：非成员 403；封禁 403；token 的 sub/channel 正确；TTL 正确。
+- [x] **Step 1: 写测试**：非成员 403；封禁 403；token 的 sub/channel 正确；TTL 正确。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 - [ ] **Step 4: 运行通过**
 
 ### Task 6: REST 端点与 schemas
@@ -144,12 +156,12 @@
 - `POST /chat/messages/{message_id}/recall`
 - `POST /chat/realtime/webhook`（内部；连接/断开/订阅事件）
 
-- [ ] **Step 1: 写契约测试**：请求/响应字段、权限、404。
+- [x] **Step 1: 写契约测试**：请求/响应字段、权限、404。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现路由**
+- [x] **Step 3: 实现路由**
 - [ ] **Step 4: 运行通过**
 
-### Task 7: 在线状态 webhook
+### Task 7: 在线状态 API 与可选 webhook
 
 **Files:**
 - Create: `LKM-service/app/modules/chat/presence.py`
@@ -158,13 +170,13 @@
 
 **Interfaces:**
 - `async def on_connect(user_id: str, conn_id: str) -> None` / `on_disconnect(...)`：
-  Redis SET `lkm:chat:online:<uid>`，连接 id 集合，TTL 由心跳刷新。
+  Redis ZSET `lkm:<env>:chat:online:<uid>`，每连接过期分数，TTL 由认证心跳刷新；在线设备判断以 Centrifugo presence API 为准。
 - `async def online_users(uids: list[str]) -> set[str]`。
 - webhook 用共享 secret 头校验；错误一律 401。
 
-- [ ] **Step 1: 写测试**：connect/disconnect 更新集合；伪造 secret 401。
+- [x] **Step 1: 写测试**：connect/disconnect 更新集合；伪造 secret 401。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 - [ ] **Step 4: 运行通过**
 
 ### Task 8: 桌面端传输层替换
@@ -186,9 +198,9 @@
   房间消息通过 backend REST 发送，实时事件从 `room:{id}` 接收并映射成现有 `ChatEvent`。
 - `ChatBackend` 的公开方法签名不变。
 
-- [ ] **Step 1: 写接口与 fake transport 测试**：ChatBackend 在 fake 下行为与 Tinode 版本一致。
+- [x] **Step 1: 写接口与 fake transport 测试**：ChatBackend 在 fake 下行为与 Tinode 版本一致。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现 CentrifugoClient 与 provider 切换**
+- [x] **Step 3: 实现 CentrifugoClient 与 provider 切换**
 - [ ] **Step 4: 运行通过**：`flutter analyze && flutter test test/chat`。
 - [ ] **Step 5: 手工验证**：连接/重连/收发/多端/离线补拉。
 
@@ -204,9 +216,9 @@
 - CLI：`--dsn --dry-run --batch-size --since`；按 room 分批、断点续跑、幂等；
   输出每房间 `{messages, max_seq, checksum}`。
 
-- [ ] **Step 1: 写映射/对账单测**：p2p/grp topic、墓碑、已读、E2EE 密文不解析。
+- [x] **Step 1: 写映射/对账单测**：p2p/grp topic、墓碑、已读、E2EE 密文不解析。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现脚本**
+- [x] **Step 3: 实现脚本**
 - [ ] **Step 4: dry-run 验证**：对 staging 快照输出与源库计数一致。
 
 ### Task 10: FCM/APNs 推送
@@ -226,9 +238,9 @@
 - 触发：跳过在线设备；私聊/@提及默认推；群聊普通消息遵守 `notify_level`/`break_until`；
   E2EE 只带占位文案。
 
-- [ ] **Step 1: 写测试**：按平台选 sender；在线设备被跳过；E2EE 不含正文；失效 token 被返回。
+- [x] **Step 1: 写测试**：按平台选 sender；在线设备被跳过；E2EE 不含正文；失效 token 被返回。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 - [ ] **Step 4: 运行通过**
 
 ### Task 11: 部署 Centrifugo 与网关
@@ -246,7 +258,7 @@
 - APISIX：`/connection/websocket`（WS）→ centrifugo:8000；`/api` 不对外；
   旧 `/v0/*` 割接时返回 426。
 
-- [ ] **Step 1: 写清单与路由**
+- [x] **Step 1: 写清单与路由**
 - [ ] **Step 2: 渲染验证**
 - [ ] **Step 3: 演练**：kill 一个 Centrifugo Pod，客户端自动重连；Redis 主切换后恢复。
 

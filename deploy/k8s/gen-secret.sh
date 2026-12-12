@@ -159,6 +159,16 @@ if [ ! -t 1 ]; then
     echo "[gen-secret] 注意：stdout 不是终端，输出含明文密钥；重定向到文件请自行 umask 077" >&2
 fi
 
+# Validate optional files before emitting any document into a kubectl pipe.
+FCM_FILE="$(get LKM_FCM_SERVICE_ACCOUNT_FILE)"
+APNS_FILE="$(get LKM_APNS_PRIVATE_KEY_FILE)"
+if [ -n "$FCM_FILE" ] || [ -n "$APNS_FILE" ]; then
+    if [ ! -r "$FCM_FILE" ] || [ ! -r "$APNS_FILE" ]; then
+        echo '[gen-secret] chat push requires readable FCM and APNs credential files' >&2
+        exit 1
+    fi
+fi
+
 # LiveKit（可选）：SFU 用官方合成键 LIVEKIT_KEYS，backend 用分开的 key/secret 签发 token。
 LIVEKIT_API_KEY="$(get LKM_LIVEKIT_API_KEY)"
 LIVEKIT_API_SECRET="$(get LKM_LIVEKIT_API_SECRET)"
@@ -183,8 +193,16 @@ stringData:
   LKM_TINODE_API_KEY_SALT: "$(get_dq LKM_TINODE_API_KEY_SALT)"
   LKM_TINODE_TOKEN_KEY: "$(get_dq LKM_TINODE_TOKEN_KEY)"
   LKM_TINODE_UID_KEY: "$(get_dq LKM_TINODE_UID_KEY)"
+  LKM_APNS_KEY_ID: "$(get_dq LKM_APNS_KEY_ID)"
+  LKM_APNS_TEAM_ID: "$(get_dq LKM_APNS_TEAM_ID)"
+  LKM_APNS_BUNDLE_ID: "$(get_dq LKM_APNS_BUNDLE_ID)"
+  LKM_APNS_SANDBOX: "$(get_dq LKM_APNS_SANDBOX false)"
+  LKM_CENTRIFUGO_TOKEN_SECRET: "$(get_dq LKM_CENTRIFUGO_TOKEN_SECRET)"
+  LKM_CENTRIFUGO_SUBSCRIPTION_SECRET: "$(get_dq LKM_CENTRIFUGO_SUBSCRIPTION_SECRET)"
+  LKM_CENTRIFUGO_API_KEY: "$(get_dq LKM_CENTRIFUGO_API_KEY)"
+  LKM_CENTRIFUGO_WEBHOOK_SECRET: "$(get_dq LKM_CENTRIFUGO_WEBHOOK_SECRET)"
   LKM_TINODE_AUTH_TOKEN: "$(get_dq LKM_TINODE_AUTH_TOKEN)"
-  # LiveKit（可选组件）：backend 用分开的键，SFU 用官方 `<key>: <secret>` 单值格式。
+  # LiveKit（可选组件）：backend 用分开的键，SFU 用官方 key: secret 单值格式。
   LKM_LIVEKIT_API_KEY: "$(yaml_dq "$LIVEKIT_API_KEY")"
   LKM_LIVEKIT_API_SECRET: "$(yaml_dq "$LIVEKIT_API_SECRET")"
   LIVEKIT_KEYS: "$(yaml_dq "$LIVEKIT_API_KEY"): $(yaml_dq "$LIVEKIT_API_SECRET")"
@@ -254,3 +272,19 @@ stringData:
   LKM_JWT_PRIVATE_KEY: |
 $(sed 's/^/    /' "$JWT_PRIV_FILE")
 YAML
+
+# Optional chat push file Secret. File contents never enter source-controlled YAML.
+if [ -n "$FCM_FILE" ] || [ -n "$APNS_FILE" ]; then
+    cat <<YAML
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lkm-chat-push
+  namespace: $NS
+type: Opaque
+data:
+  fcm.json: $(base64 < "$FCM_FILE" | tr -d '\n')
+  apns.p8: $(base64 < "$APNS_FILE" | tr -d '\n')
+YAML
+fi

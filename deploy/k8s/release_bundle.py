@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-OVERLAYS = ("prod", "rabbitmq", "rabbitmq-tls")
+OVERLAYS = ("prod", "rabbitmq", "rabbitmq-tls", "chat-migration", "chat-cutover")
 FIELDS = {"schema_version", "root_commit", "service_commit", "auth_commit", "overlay", "images"}
 COMMIT = re.compile(r"[0-9a-f]{40}")
 IMAGE = re.compile(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}")

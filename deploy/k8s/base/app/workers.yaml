@@ -29,6 +29,8 @@ spec:
       app.kubernetes.io/name: worker
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels: *labels
     spec:
       topologySpreadConstraints:
@@ -57,7 +59,7 @@ spec:
             - name: data
               mountPath: /data
       volumes:
-        # 与 backend 同卷同路径（LKM_BLOG_REPO_DIR=/data/blog_repos）
+        # 与 backend 同卷，供存量文件迁移和归档使用
         - name: data
           persistentVolumeClaim:
             claimName: lkm-backend-data
@@ -78,6 +80,8 @@ spec:
       app.kubernetes.io/name: worker-send
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-send
         app.kubernetes.io/component: worker
@@ -120,6 +124,8 @@ spec:
       app.kubernetes.io/name: worker-notify
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-notify
         app.kubernetes.io/component: worker
@@ -162,6 +168,8 @@ spec:
       app.kubernetes.io/name: worker-notification
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-notification
         app.kubernetes.io/component: worker
@@ -205,6 +213,8 @@ spec:
       app.kubernetes.io/name: worker-content-index
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-content-index
         app.kubernetes.io/component: worker
@@ -247,6 +257,8 @@ spec:
       app.kubernetes.io/name: worker-dlq
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-dlq
         app.kubernetes.io/component: worker
@@ -291,6 +303,8 @@ spec:
       app.kubernetes.io/name: worker-outbox
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-outbox
         app.kubernetes.io/component: worker
@@ -319,7 +333,7 @@ spec:
 ---
 # points 三订阅扇出（M4）：同一 topic biz/points.apply 挂三个 Shared subscription，
 # 各由独立进程消费，真实故障隔离——停一个不影响其余。
-# 三者共享 blog_repos 卷（与 backend 同路径）。
+# 三者保留共享文件卷（与 backend 同路径）。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -339,6 +353,8 @@ spec:
       app.kubernetes.io/name: worker-points-reward
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-points-reward
         app.kubernetes.io/component: worker
@@ -391,6 +407,8 @@ spec:
       app.kubernetes.io/name: worker-points-stats
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-points-stats
         app.kubernetes.io/component: worker
@@ -443,6 +461,8 @@ spec:
       app.kubernetes.io/name: worker-points-tasks
   template:
     metadata:
+      annotations:
+        lkm.dev/blog-storage: postgres-v1
       labels:
         app.kubernetes.io/name: worker-points-tasks
         app.kubernetes.io/component: worker
