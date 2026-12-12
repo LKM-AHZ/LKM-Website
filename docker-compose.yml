@@ -17,9 +17,6 @@ x-otel-env: &otel-env
   LKM_OTEL_EXPORTER_OTLP_ENDPOINT: ${LKM_OTEL_EXPORTER_OTLP_ENDPOINT:-}
   LKM_OTEL_SAMPLE_RATIO: ${LKM_OTEL_SAMPLE_RATIO:-0.1}
 
-# bot 面板 SSO 票据的**协议值**：签发侧 auth 与消费侧 lkmbot 必须逐字同值。
-# 锚点内是**两侧都消费**的四个值；TTL 只签发侧消费，故不进锚点、单独挂在 auth 服务上。
-# account_level 同时是铸票门禁，type/account_level 两侧必须同值。
 x-worker-limits: &worker-limits
   mem_limit: 1g
   cpus: 1.0
@@ -38,8 +35,7 @@ x-bot-sso-env: &bot-sso-env
 services:
   # ── APISIX 网关 ──
   apisix-render:
-    # 纯 shell sidecar（只跑 render.sh 的 sh/awk/sed/openssl），非 Web 服务器角色：
-    # 用最小 alpine，不借用任何 Web 服务器镜像。
+    # 纯 shell sidecar（只跑 render.sh 的 sh/awk/sed/openssl），非 Web 服务器角色
     image: alpine:3.20
     entrypoint: ['sh', '/src/render.sh']
     environment:
@@ -49,8 +45,7 @@ services:
       APISIX_MAX_BODY_SIZE: ${LKM_MAX_UPLOAD_BYTES:-104857600}
       # bot 面板请求体上限：与上面那个**独立**（bot 单文件 512MB > 社群站 100MB）
       APISIX_BOT_MAX_BODY_SIZE: ${LKM_BOT_MAX_UPLOAD_BYTES:-550000000}
-      # bot API 子路径前缀（默认 /bot）：路由 uri 与剥前缀正则都由它展开。与 lkmbot
-      # 运行期 BOT_DASHBOARD_BASE_PATH 同源，改一处两面跟随。
+      # bot API 子路径前缀：路由 uri 与剥前缀正则都由它展开。与 lkmbot 运行期 BOT_DASHBOARD_BASE_PATH 同源
       APISIX_BOT_BASE_PATH: ${LKM_BOT_BASE_PATH:-/bot}
       # RS256 网关验签（批 5）：RSA 公钥 PEM 文件（容器内路径）。留空 → 网关不做 JWT
       # 校验（应用层照常验签），保持既有部署零改动可升级。生成：sh deploy/jwt/gen-keys.sh
@@ -135,8 +130,7 @@ services:
       dockerfile: Dockerfile
     image: lkm-bot:latest
     environment:
-      # SSO 票据协议值（audience/issuer/type/account_level）：与签发侧 auth 同源（见文件头
-      # x-bot-sso-env），消费侧据此验签并校验 account_level。TTL 不在此：本侧只按 exp 判定。
+      # SSO 票据协议值与签发侧 auth 同源，消费侧据此验签并校验 account_level。
       <<: [*bot-sso-env, *chat-env]
       TZ: Asia/Shanghai
       # 显式固定 data 路径（默认取 cwd，入口一改就漂移）
@@ -803,7 +797,6 @@ services:
       - lkm
 
   # AUTH 独立进程：与单体的 backend 同镜像(同代码库/同配置源)、异 command。
-  # **独立镜像**：auth 不再复用 service 镜像（跨仓库只走网络，两侧互不含对方源码）。
   auth:
     build:
       context: ./LKM-auth
@@ -1122,9 +1115,6 @@ services:
     networks:
       - lkm
 
-  # 消费 biz/points.apply 生成站内信：本订阅是同 topic 上的**第 4 个订阅名**（另三个属 points
-  # 域的 reward/stats/tasks，见上方注释）。四者同 topic、不同订阅，互不抢消息，故障隔离。
-  # 需 auth 读缝（触发者展示名），与 backend 同款配置。
   worker-notification:
     image: lkm-service:latest
     <<: *worker-limits
@@ -1164,9 +1154,6 @@ services:
     networks:
       - lkm
 
-  # 消费 biz/content.events 增量同步外部检索索引（Meilisearch/OpenSearch，引擎由
-  # LKM_SEARCH_ENGINE 择一）。未启用外部引擎时为空转消费者（事件记账、无索引写入），
-  # 故本服务随默认栈常驻、不需要 profile。
   worker-content-index:
     image: lkm-service:latest
     <<: *worker-limits
@@ -1229,7 +1216,7 @@ services:
     networks:
       - lkm
 
-  # outbox relay（M1）：单 leader（Redis 租约）轮询 outbox_events，把 DB 落 event 经
+  # outbox relay：单 leader（Redis 租约）轮询 outbox_events，把 DB 落 event 经
   # core.messaging.publish 发布到 Pulsar。需 DB（读 outbox）+ Redis（租约）+ Pulsar。
   worker-outbox:
     image: lkm-service:latest
@@ -1259,9 +1246,6 @@ services:
       - lkm
 
   # ── Prefect 编排：所有 cron 与复杂数据管道 flow 的 server/worker ──
-  # cron deployment 经消息总线发布事件；jobs worker 仍负责业务执行。
-  # LKM_PREFECT_ENABLED 只控制 jobs handler 是否转交复杂 flow。
-  # UI 不发布公网端口（运维经 SSH 隧道访问 server:4200）。
   prefect-postgres:
     image: postgres:16-alpine
     environment:
@@ -1354,29 +1338,9 @@ services:
       - lkm
 
   # SigNoz 自托管。**默认不启**。
-  #
-  # 与下面两个 profile 刻意隔离，互不共用实例：
-  #   - `profile: clickhouse` 的 `clickhouse` 是**日志/审计分析库**（app_logs 等）；
-  #   - `profile: otel` 的 `otel-collector` 是**应用侧采集器**：它把 span 经 otlphttp
-  #     转给本组的 `signoz-otel-collector`（见 deploy/otel/otel-collector.yaml）。
-  # SigNoz 自带一套 ClickHouse + ZooKeeper，两者 schema 完全不同，混用必冲突，故各起一套。
-  #
-  # 起：`docker compose --profile signoz up -d`（连同 otel 链路请写
-  #     `--profile otel --profile signoz`，并置 LKM_OTEL_ENABLED=true）。
-  # 停：`docker compose --profile signoz down`（数据在 signoz-* 命名卷里，down 不删）。
-  #
-  # 资源占用大（ClickHouse + ZooKeeper + collector + UI，内存建议 ≥4GB 空闲）；
-  # UI 只绑回环 127.0.0.1:8080，公网暴露请自行经网关加鉴权。
-  #
-  # 配置来源：SigNoz 官方 **v0.128.0** 的 deploy/{docker,common}（vendor 到 deploy/signoz/，
-  # 保持单一来源、不手改；升级即整目录替换）。注意上游 main 已改用 Foundry 安装，
-  # 故这里**钉死 tag**而不是跟 main。
   signoz-init-clickhouse:
     image: clickhouse/clickhouse-server:26.10.3.7
     profiles: ['signoz']
-    # 一次性：拉取 histogramQuantile UDF 可执行文件到共享卷（custom-function.xml 引用它）。
-    # 这一步**需要容器出网**（GitHub Releases）；受限网络下会失败，此时 ClickHouse 仍能起，
-    # 但用到 histogramQuantile 的查询（部分告警/面板）会报函数缺失。
     command:
       - bash
       - -c
@@ -1570,7 +1534,7 @@ volumes:
   prometheus_data:
   alertmanager_data:
   grafana_data:
-  # SigNoz 自托管（批 6）：数据卷独立命名，与日志分析用的 clickhouse_data 互不相通
+  # SigNoz 自托管：数据卷独立命名，与日志分析用的 clickhouse_data 互不相通
   signoz_clickhouse:
   signoz_clickhouse_scripts:
   signoz_sqlite:

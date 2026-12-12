@@ -1,9 +1,6 @@
 ﻿# ============================================================
 #  LKM 后端开发服务器启动脚本
 #
-#  同一份脚本适用于 Windows PowerShell 5.1 与 PowerShell 7+ (pwsh, Linux/macOS)。
-#  原 dev.bat 的参数解析已并入本文件, 不再需要 .bat 包装。
-#
 #  用法:
 #    pwsh ./dev.ps1                 # 启动 AUTH(:8001)、业务后端(:8000) 与桌面端(flutter run)
 #    pwsh ./dev.ps1 all             # 同上
