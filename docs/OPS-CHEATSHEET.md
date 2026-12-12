@@ -76,7 +76,7 @@ docker compose exec minio sh -c 'mc alias set m http://localhost:9000 "$MINIO_RO
 ```
 
 schema 变更按部署手册的双迁移链流程处理；修改模型或更换数据库地址不需要删除数据卷。
-Tinode 数据库与 AUTH 库独立，聊天附件位于 `tinode_media` 卷。
+聊天消息存业务库，AUTH 库只保存聊天身份映射与封禁。
 
 ## 管理员与 Bot SSO
 
@@ -131,8 +131,7 @@ systemctl status lkm-backup.timer
 journalctl -u lkm-backup.service --since today
 ```
 
-当前工具只备份 **业务库、MinIO 和 backend_data**。AUTH 库、Tinode 数据库/附件、
-Prefect 数据库及可选 Bot 数据需另行备份；单个 `pg_dump` 不会包含同实例的其他数据库。
+当前工具只备份 **业务库、MinIO 和 backend_data**。AUTH 库、Prefect 数据库及可选 Bot 数据需另行备份；单个 `pg_dump` 不会包含同实例的其他数据库。
 完整范围与恢复演练见 [部署手册的备份与恢复](./DEPLOYMENT.md#备份与恢复)。
 恢复前停止目标环境写入，核对项目名、库名和备份日期；演练在独立环境执行。
 

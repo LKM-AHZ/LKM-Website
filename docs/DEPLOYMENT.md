@@ -19,7 +19,7 @@
 - **`LKM_AUTH_HTTP_TOKEN` 使用强随机值**：模板留空，Compose 拒绝空值，后端生产校验拒绝弱令牌和占位值。
 - **`LKM_RESTART_POLICY=unless-stopped`**：默认 `no` 不会在主机重启后自动恢复服务。
 - **`LKM_MAX_UPLOAD_BYTES`**：模板与编排默认均为 `104857600`（100 MiB），网关和后端由同一变量派生。
-- 默认聊天服务也需要 `.env.example` 中的 Tinode 密钥；客户端 API key 必须与服务端 salt 配对。
+- 聊天服务需要 `.env.example` 中的 Centrifugo 密钥（连接令牌、订阅令牌、API key 三个独立随机值）。
 
 - 换域名时另见文末 FAQ「换域名」：后端自身身份的 5 个键也全在 `.env` 里，compose 不再写死。
 - `docker compose config --quiet` 成功，且渲染结果中没有空的必填变量。
@@ -57,7 +57,7 @@
 | `lkmbot` | 仅经网关 `/bot/` 子路径 | 社区机器人面板(AstrBot fork)。**可选组件**(`--profile bot`);面板 `6185` 不发布到宿主 |
 | `shipyard` | 无 | bot 代码沙箱(旧版 Bay)。**可选组件**(`--profile bot`),挂 docker.sock |
 | `worker-content-index` | 无 | 内容与文件检索增量同步 |
-| `tinode` | 经网关 `/v0/*` | 聊天服务与附件 |
+| `centrifugo` | 经网关 `/connection/websocket` | 聊天实时通道（消息存业务 PG） |
 | `minio-init` | 无 | 首次部署幂等建桶，完成后退出 |
 | `clamav` | 无 | 文件病毒扫描 |
 
@@ -114,27 +114,14 @@ Kubernetes 生产部署可用 `deploy/k8s/overlays/rabbitmq`：先在密钥源�
 监控使用 `message_subscription_backlog{broker=...}`；原 `pulsar_subscription_backlog`
 保留供旧看板读取 Pulsar 指标。
 
-### 聊天服务：Tinode
+### 聊天服务：PG + Centrifugo
 
-聊天由 compose 的 `tinode` 服务（`tinode/tinode-postgres`）承载，客户端经网关 `/v0/*`
-直连（HTTP + WebSocket）；账号仍以 LKM 为准，登录时由 `/api/v1/auth/internal/tinode/*`
-桥换算成 Tinode 会话。必填密钥与客户端 API key 的生成见 `.env.example`。
+聊天消息与房间存于业务 PG，实时通道由 compose 的 `centrifugo` 服务（`centrifugo/centrifugo:v6.6.2`）
+承载；客户端经网关 `/connection/websocket` 建立 WebSocket，房间通道只广播消息 ID，内容由带 ACL
+的 REST 返回。账号以 LKM 为准，连接与订阅 JWT 的 sub 均为 LKM UUID。必填密钥见 `.env.example`。
 
-实测（2026-11-17，v0.25.3）两个部署约束：
-
-1. **连接用户名必须是 `postgres`**。Tinode 的 postgres 适配器在此用户名之外的场景会忽略
-   `DBName`，直接连到与用户名同名的库并失败。compose 使用
-   `deploy/initdb/03-tinode-role.sh` 在 PG 首启时创建该角色（`LOGIN CREATEDB`，密码复用
-   `POSTGRES_PASSWORD`）。
-2. **已初始化的数据卷不会重跑 initdb**。升级既有部署时须手工执行一次：
-
-   ```sql
-   CREATE ROLE postgres WITH LOGIN CREATEDB PASSWORD '<POSTGRES_PASSWORD>';
-   ```
-
-   随后重启 `tinode`（首启由它自建 `tinode` 库，不要预建空库）。
-
-客户端接入协议要点见 [实时协议的 Tinode 接入](实时协议.md#5-tinode-聊天接入)。
+旧 Tinode 服务、`/v0/*` 路由、`deploy/tinode/` 渲染模板与 `deploy/initdb/03-tinode-role.sh`
+均已移除，升级既有部署无需再手工创建 Tinode 角色或维护 `tinode` 库。
 
 请求分流：
 
@@ -142,7 +129,7 @@ Kubernetes 生产部署可用 `deploy/k8s/overlays/rabbitmq`：先在密钥源�
 客户端 ──> APISIX(80/443)
               ├─ /api/v1/auth/*、后台认证写面、JWKS ──> auth:8001
               ├─ /api/*、/graphql/v1               ──> backend:8000
-              ├─ /v0/*                            ──> tinode:6060
+              ├─ /connection/websocket             ──> centrifugo:8000
               ├─ /lkm/*                           ──> minio:9000
               └─ /bot/*                           ──> lkmbot:6185
 ```
@@ -193,7 +180,7 @@ cd LKM-Website
 ```sh
 cp .env.example .env
 sh deploy/jwt/gen-keys.sh
-# 每个密钥单独生成；Tinode 的字节数/base64 及 API key 配对按模板专用命令处理
+# 每个密钥单独生成；Centrifugo 三个密钥各自独立，生成方式见 .env.example 注释
 openssl rand -hex 48
 ```
 
@@ -203,7 +190,7 @@ openssl rand -hex 48
 | RS256 文件 | `LKM_JWT_PRIVATE_KEY_FILE=/etc/lkm/jwt/jwt-private.pem`、`LKM_JWT_PUBLIC_KEY_FILE=/etc/lkm/jwt/jwt-public.pem` |
 | 数据库和存储 | `POSTGRES_PASSWORD`、`MINIO_ROOT_PASSWORD`、`PREFECT_DB_PASSWORD` |
 | RabbitMQ | `RABBITMQ_DEFAULT_PASS`、密码一致且经过 URL 编码的 `LKM_RABBITMQ_URL` |
-| 聊天 | `LKM_TINODE_API_KEY_SALT`、`LKM_TINODE_TOKEN_KEY`、`LKM_TINODE_UID_KEY`、`LKM_TINODE_AUTH_TOKEN` |
+| 聊天 | `LKM_CENTRIFUGO_TOKEN_SECRET`、`LKM_CENTRIFUGO_SUBSCRIPTION_SECRET`、`LKM_CENTRIFUGO_API_KEY`（各自独立，至少 32 字符随机值） |
 | 站点身份 | `LKM_COMMUNITY_DOMAINS`、`LKM_ALLOWED_HOSTS`、`LKM_RP_ID`、`LKM_ORIGIN`、`LKM_S3_PUBLIC_ENDPOINT_URL` |
 | OAuth（启用时） | client id/secret、`LKM_GITHUB_REDIRECT_URI`、`LKM_FRONTEND_CALLBACK`，并同步 OAuth 平台回调 |
 | 运维及可选服务 | 重启策略、上传上限，以及所用 profile 的密码、令牌和地址 |
@@ -562,7 +549,8 @@ webchat 管理员需再按 `--platform webchat` 跑一次（open_api 的保留�
 旧面板定时任务用 `scripts/migrate_cron_legacy_admin.py --db data/data_v4.db` 标记 `legacy_admin`，
 再切换 service 与 bot。平台账号在 bot 面板「平台账号」页维护（`platform.account.manage`），
 WebUI 不再有 `admins_id` 配置，API key 也不再支持 `config:edit_admin`。
-清理版本随业务链 `0005_drop_role_permissions` 删除业务库的旧 `role_permissions` 表；
+清理版本随业务链删除业务库的旧 `role_permissions` 表（原增量 `0005_drop_role_permissions`，
+已压平折入基线 `0001_initial`）；
 **必须先跑完上面的授权导入再升级 service**，否则旧表数据随迁移丢失。回滚该版本会用
 `alembic downgrade` 重建空表，但不会恢复数据——授权数据已在 auth 库，应用回滚只需回退
 service/bot 版本即可继续从 auth 读取。
@@ -835,15 +823,13 @@ python3 tools/backup.py restore --from backups/2026-09-19 --only db --yes
 ```
 
 **当前工具的范围限制**：`tools/backup.py` 对 `POSTGRES_DB` 执行单库 `pg_dump`，
-不包含同实例的 AUTH/Tinode 库，也不包含 Tinode 附件、Prefect 或可选 Bot 数据。
+不包含同实例的 AUTH 库，也不包含 Prefect 或可选 Bot 数据。
 这些数据必须另行备份，且与主备份使用一致的停写窗口。默认库名示例：
 
 ```sh
-# 宿主机保存；自定义库名时替换 lkm_auth / tinode
+# 宿主机保存；自定义库名时替换 lkm_auth
 mkdir -p backups/extra
 docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" lkm_auth' > backups/extra/auth.sql
-docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" tinode' > backups/extra/tinode.sql
-docker compose exec -T tinode tar czf - -C /var/lib/tinode/uploads . > backups/extra/tinode-media.tar.gz
 # 保留 Prefect 编排数据库
 docker compose exec -T prefect-postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backups/extra/prefect.sql
 # 启用 Bot 时另备份宿主机 LKM-bot/data（停 Bot 后复制），以及所用沙箱数据
@@ -883,8 +869,7 @@ COMPOSE_PROJECT_NAME=lkm-drill docker compose exec -T postgres \
   sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d lkm_auth' < backups/extra/auth.sql
 ```
 
-再恢复 Tinode 数据库、附件及其他启用组件。Tinode 库应先由管理员创建为空库并导入完整 dump，
-恢复完成后才启动 Tinode；这与全新部署由 Tinode 自建库的流程不同。
+再恢复其他启用组件（Prefect、Bot 数据等）。
 确认恢复到空库，SQL 遇错立即中止；现有非空库需先另行制定清理/重建方案。
 
 数据齐全后启动演练应用并检查：登录、帖子和文件、博客、聊天历史与附件、
@@ -900,7 +885,7 @@ AUTH 库用户数、业务库关键表计数。检查通过后清理演练项目
 | 链 | 目录 | 配置文件 | 覆盖 |
 |---|---|---|---|
 | 业务库 | `LKM-service/alembic/versions/` | `alembic.ini` | 业务域全部表(含 `user_dim` 宽表) |
-| auth 库 | `LKM-auth/alembic/versions/` | `alembic.auth.ini` | 认证、用户、角色、Tinode 映射及聊天封禁表 |
+| auth 库 | `LKM-auth/alembic/versions/` | `alembic.auth.ini` | 认证、用户、角色、聊天身份映射及聊天封禁表 |
 
 **默认通道仍是 `LKM_USE_ALEMBIC=false`(create_all)**,迁移链是生产后备;两者不混用。
 
@@ -982,10 +967,9 @@ Bot 另需独立数据库、共享会话密钥和 RWX 存储，详见 [Bot 高�
 
 | 数据 | 位置 | 备份要求 |
 |---|---|---|
-| 业务、AUTH、Tinode 数据库 | `postgres_data` | 每个库分别备份，或使用经验证的整实例方案 |
+| 业务、AUTH 数据库 | `postgres_data` | 每个库分别备份，或使用经验证的整实例方案 |
 | 文件与头像 | `minio_data` | 与业务库使用一致恢复点 |
 | 博客仓库 | `backend_data` | 与业务记录一起备份 |
-| 聊天附件 | `tinode_media` | 与 Tinode 库一起备份 |
 | Prefect | `prefect_pg_data` | 备份编排运行数据；deployment 定义可由 worker 重建 |
 | Bot | `LKM-bot/data` bind 目录 | 启用时单独备份；沙箱按配置另备 |
 | Redis | 缓存、限流和租约 | 默认不持久化，重启后重建 |
@@ -1048,16 +1032,21 @@ uv run python -m scripts.migrate_files_to_s3       # 文件库存量
 - **后台登录后操作报「需要 MFA」**:普通登录免 2FA(产品策略),仅后台危险操作(板块审核等)要求 2FA;通过后信任 1 小时。首次需在后台完成 2FA 设置。
 
 
-## 聊天迁移部署阶段
+## 聊天部署
 
-Centrifugo 相关代码与清单已写入，默认部署继续使用 Tinode。不要仅开启新服务就切换生产聊天。
-`chat-migration` overlay 关闭 Tinode 与新写入，供维护窗口冻结搬迁；`chat-cutover` 要求
-迁移报告/客户端发布/彩排记录及 FCM/APNs 凭据后才开放 PG 写入并返回旧客户端 426。
-具体配置、两条迁移链、客户端构建参数、源只读搬迁、报告与无反向同步的回滚边界见
-[聊天割接手册](CHAT_CUTOVER.md)。本轮没有执行任何检查、数据迁移或部署。
+聊天由业务 PG（房间、成员、消息、已读游标）与 Centrifugo（实时通道）承载，旧 Tinode 链路
+及其部署资产（compose 服务、Kustomize 清单、`deploy/tinode/`、initdb 角色、网关 chat gate）
+均已移除。Centrifugo 在 compose 中不再需要 `chat-realtime` profile，默认随栈启动。
+
+实时通道只广播消息 ID，内容由带 ACL 的 REST 返回；房间通道按 PG seq 补拉，Redis history
+仅作缓冲。需要 `LKM_CENTRIFUGO_URL`、`LKM_CENTRIFUGO_TOKEN_SECRET`、
+`LKM_CENTRIFUGO_SUBSCRIPTION_SECRET`、`LKM_CENTRIFUGO_API_KEY` 同时进入 AUTH、backend 与
+worker；`LKM_CENTRIFUGO_ALLOWED_ORIGINS` 为空格分隔的真实 Web origins，生产不使用 `*`。
 
 ## 博客 PG 存储升级
 
-博客已移除 Git 运行链路，正文和历史版本均存于业务 PG。`0007_blog_postgres` 包含
-列重命名，首次升级必须停旧业务实例并显式迁移，不能混跑旧、新版本。具体接口变更、
-旧仓库归档与回退边界见 [博客 PG 存储与升级](BLOG_POSTGRES.md)。本轮未执行迁移或检查。
+博客已移除 Git 运行链路，正文和历史版本均存于业务 PG。列重命名（原增量
+`0007_blog_postgres`）已压平折入基线 `0001_initial`：新库 `upgrade head` 一次到位；
+已应用旧 revision 的库须先按 [博客 PG 存储与升级](BLOG_POSTGRES.md) 核对结构并显式执行
+列重命名，再 `alembic stamp 0001_initial`。首次升级必须停旧业务实例，不能混跑旧、新版本。
+本轮未执行迁移或检查。

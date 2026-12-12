@@ -1,4 +1,4 @@
-# Prepared alongside Tinode; no public cutover or write enablement in base.
+# Chat realtime channel; messages and rooms live in the business PostgreSQL database.
 apiVersion: v1
 kind: Service
 metadata:

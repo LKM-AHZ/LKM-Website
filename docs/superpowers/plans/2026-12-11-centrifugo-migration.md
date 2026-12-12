@@ -14,7 +14,7 @@
 
 Tasks 1–11 的主体代码、针对性用例及 Task 12 的割接门禁/runbook 已写入工作区。
 **没有运行检查、安装依赖、渲染部署清单、执行 dry-run、真实导入或生产割接。**
-运行/彩排/验收项保持未勾选；本轮未提交 Git。操作入口与边界见 [聊天割接手册](../../CHAT_CUTOVER.md)。
+运行/彩排/验收项保持未勾选；本轮未提交 Git。原操作入口与边界见聊天割接手册（`docs/CHAT_CUTOVER.md`，已随 Tinode 移除而删除）。
 
 实施时修正的协议冲突：连接与订阅 JWT 都用 LKM UUID 作为 sub，usr account id 保留在业务数据；
 订阅 token 绑定 connection id；Centrifugo HTTP API 使用 X-API-Key；OSS 没有断开 webhook，

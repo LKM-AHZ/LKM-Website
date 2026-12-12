@@ -38,7 +38,7 @@ RabbitMQ Cluster Operator、KEDA）必须先安装，否则 apply 会报 no matc
 | `gen-backup-tls.sh` | 独立的内部备份 TLS Secret，含客户端 CA 信任材料 |
 
 `base/kustomization.yaml` 的 configMapGenerator 直接引用根 `deploy/` 中的
-APISIX 模板、initdb、Tinode、ClickHouse、OTel、监控及告警配置。Vector 使用单独的
+APISIX 模板、initdb、Centrifugo、ClickHouse、OTel、监控及告警配置。Vector 使用单独的
 CRI 日志 source，输出与持久缓冲语义见 `base/infra/vector.toml`。
 
 引用位于 base 目录外，渲染必须开启 `LoadRestrictionsNone`。
@@ -456,7 +456,7 @@ sh deploy/apisix/smoke.sh 127.0.0.1
 |---|---|
 | 消息总线 | base/kind/prod 默认 Pulsar；rabbitmq overlay 才切到 RabbitMQ，Compose 默认 RabbitMQ |
 | 镜像版本 | 各清单独立声明，部分与 Compose 不同；部署前核对，不假定同版本 |
-| 组件覆盖 | 有 Tinode 和 ClamAV，未交付 Infisical、shipyard 部署单元 |
+| 组件覆盖 | 有 Centrifugo 和 ClamAV，未交付 Infisical、shipyard 部署单元 |
 | 可选组件 | 搜索、监控、Bot 等以默认 0 副本表达，Prefect 常驻 |
 | TLS | 使用 `lkm-tls` Secret；集群内未交付 certbot 自动签发/续期 |
 | DNS | 网关使用 CoreDNS 与上游 FQDN；普通客户端可通过 namespace search domain 解析短名 |
@@ -479,7 +479,7 @@ backend/auth 的 exec 探针使用 `127.0.0.1`，避免 kubelet HTTP 探针的�
    Bot 的多副本切换需按独立 HA 计划验收。
 4. **证书外部管理**：安排签发、续期和 Secret 更新。证书变更后验证网关实际加载的新证书。
 5. **备份独立设计**：根 `tools/backup.py` 面向 Compose，不能直接用于 K8s。
-   覆盖 PG 各库、MinIO、backend PVC、Tinode 附件与其他启用组件，实际演练恢复。
+   覆盖 PG 各库、MinIO、backend PVC 与其他启用组件，实际演练恢复。
 6. **可观测数据限制**：Prometheus 使用 emptyDir，Pod 重建丢历史；Vector 节点状态和缓冲
    位于 `/var/lib/lkm/vector`，换节点时需考虑采集位置和待写入日志。
 7. **Job spec 不可变**：修改 minio-init 命令时需规划删除/重建 Job，不能指望 apply 覆盖。

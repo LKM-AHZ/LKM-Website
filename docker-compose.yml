@@ -1,7 +1,5 @@
 # OTel 采集变量（worker / scheduler / outbox / dlq 等非 ASGI 进程共用）。
 x-chat-env: &chat-env
-  LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
-  LKM_CHAT_WRITES_ENABLED: ${LKM_CHAT_WRITES_ENABLED:-false}
   LKM_CENTRIFUGO_URL: ${LKM_CENTRIFUGO_URL:-http://centrifugo:8000}
   LKM_CENTRIFUGO_TOKEN_SECRET: ${LKM_CENTRIFUGO_TOKEN_SECRET:-}
   LKM_CENTRIFUGO_SUBSCRIPTION_SECRET: ${LKM_CENTRIFUGO_SUBSCRIPTION_SECRET:-}
@@ -46,7 +44,6 @@ services:
     entrypoint: ['sh', '/src/render.sh']
     environment:
       # 网关配置的**单一来源**：路由 hosts 与 CORS 来源由域名变量展开，请求体上限与后端LKM_MAX_UPLOAD_BYTES 取同一个 env。
-      LKM_CHAT_GATEWAY_PHASE: ${LKM_CHAT_GATEWAY_PHASE:-legacy}
       APISIX_COMMUNITY_DOMAINS: ${LKM_COMMUNITY_DOMAINS:-localhost}
       # 注：bot 面板已并入社群域的子路径 /bot/（不再有独立子域），故无 APISIX_BOT_DOMAINS。
       APISIX_MAX_BODY_SIZE: ${LKM_MAX_UPLOAD_BYTES:-104857600}
@@ -443,57 +440,6 @@ services:
     networks:
       - lkm
 
-  # ── Tinode：自托管聊天服务 ──
-  # 账号真身在 postgres 的独立库 tinode（由 Tinode 首启自建，**不要**预建空库：
-  # 它的 init-db 以 schema 存在性判断「库是否存在」，预建空库会让它 CREATE DATABASE
-  # 撞 already exists 而启动失败）。LKM 侧只存 users ↔ Tinode uid 映射（auth 库
-  # tinode_links）。认证走 REST 桥回调 auth 进程：
-  # 客户端 login basic 的 secret = base64("lkm:" + LKM access token)。
-  # 只经网关 /v0/* 暴露（HTTP + WebSocket），容器端口不发布到宿主。
-  tinode:
-    image: tinode/tinode-postgres:latest
-    # 覆盖官方 entrypoint：官方 config.template 没有 REST 认证段，这里用
-    # deploy/tinode/tinode.conf.tmpl 渲染完整配置后再启动（见该脚本注释）。
-    entrypoint: ['bash', '/etc/tinode/entrypoint.sh']
-    depends_on:
-      postgres:
-        condition: service_healthy
-      auth:
-        condition: service_healthy
-    environment:
-      # Tinode v0.25 的 postgres 适配器实测要求连接用户名为 postgres（换用户名后
-      # DBName 被忽略、连接落到同名库并失败）。该角色由 deploy/initdb/03-tinode-role.sh
-      # 在 PG 首启时创建（LOGIN CREATEDB，密码复用 POSTGRES_PASSWORD）。
-      TINODE_DB_USER: postgres
-      TINODE_DB_PASSWORD: ${POSTGRES_PASSWORD:?生产需设置 POSTGRES_PASSWORD}
-      TINODE_DB_HOST: postgres
-      TINODE_DB_PORT: "5432"
-      # tinode 库由 Tinode 首启自建（init-db），不预建空库。
-      TINODE_DB: ${LKM_TINODE_DB:-tinode}
-      # 三个密钥均为随机字节的 base64（生成见 .env.example），缺失即拒绝启动。
-      # API_KEY_SALT 必须与客户端 API key 配对：用 Tinode 镜像自带 keygen 一次生成两者。
-      TINODE_API_KEY_SALT: ${LKM_TINODE_API_KEY_SALT:?需设置 LKM_TINODE_API_KEY_SALT}
-      TINODE_TOKEN_KEY: ${LKM_TINODE_TOKEN_KEY:?需设置 LKM_TINODE_TOKEN_KEY}
-      TINODE_UID_KEY: ${LKM_TINODE_UID_KEY:?需设置 LKM_TINODE_UID_KEY}
-      # use_separate_endpoints=true → Tinode 逐个 POST $TINODE_AUTH_URL/<op>。
-      # query 里的共享令牌由 auth 侧 fail-closed 校验（网关另拦 /api/v1/auth/internal/）。
-      TINODE_AUTH_URL: http://auth:${LKM_AUTH_PORT:-8001}/api/v1/auth/internal/tinode/?token=${LKM_TINODE_AUTH_TOKEN:?需设置 LKM_TINODE_AUTH_TOKEN}
-    volumes:
-      - ./deploy/tinode/tinode.conf.tmpl:/etc/tinode/tinode.conf.tmpl:ro
-      - ./deploy/tinode/entrypoint.sh:/etc/tinode/entrypoint.sh:ro
-      # 聊天附件（图片/文件）：Tinode media fs handler 落这里，按房间 ACL 鉴权。
-      - tinode_media:/var/lib/tinode/uploads
-    restart: ${LKM_RESTART_POLICY:-no}
-    healthcheck:
-      # 镜像自带 bash（官方 entrypoint 即 bash 脚本），用 TCP 探活避免依赖 curl/wget。
-      test: ['CMD-SHELL', 'bash -c "exec 3<>/dev/tcp/127.0.0.1/6060"']
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
-    networks:
-      - lkm
-
   # LiveKit 音视频（可选：`--profile call`）：聊天通话的媒体面。
   # 客户端直连 7880/ws（**不经 APISIX**：WebRTC UDP 无法走 HTTP 网关），公网部署需在
   # 防火墙放行 7880/tcp、7881/tcp、7882/udp。
@@ -666,7 +612,6 @@ services:
 
   centrifugo:
     image: centrifugo/centrifugo:v6.6.2
-    profiles: [chat-realtime]
     command: [centrifugo, -c, /etc/centrifugo/config.json]
     environment:
       CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY: ${LKM_CENTRIFUGO_TOKEN_SECRET:-}
@@ -716,7 +661,6 @@ services:
       clamav:
         condition: service_started
     environment:
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       # 公网 Host 白名单：生产必填（缺则进程装配期 fail-fast）。内网服务名/回环
       # 必须列入，否则容器 healthcheck 直连 127.0.0.1 会被 TrustedHost 判 400 。
@@ -872,7 +816,6 @@ services:
       redis:
         condition: service_healthy
     environment:
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       # AUTH 进程监听地址；探针与 backend 的 LKM_AUTH_HTTP_URL 默认值同步跟随。
       LKM_AUTH_HOST: ${LKM_AUTH_HOST:-0.0.0.0}
@@ -912,8 +855,6 @@ services:
       # AUTH 进程须持有同一内部缝 token 以校验 backend 的 Bearer（router_read/router_authz
       # 的 _require_internal_token）；不设 URL 避免本进程 snapshot 自打自的回路。
       LKM_AUTH_HTTP_TOKEN: ${LKM_AUTH_HTTP_TOKEN:?生产需设置 LKM_AUTH_HTTP_TOKEN}
-      # Tinode REST 认证桥的共享令牌：Tinode 以 query token 调用本进程，未配即 401。
-      LKM_TINODE_AUTH_TOKEN: ${LKM_TINODE_AUTH_TOKEN:?需设置 LKM_TINODE_AUTH_TOKEN}
       LKM_RP_ID: ${LKM_RP_ID:-localhost}
       # 链路追踪：auth 进程独立 service.name 后缀 -auth
       LKM_OTEL_ENABLED: ${LKM_OTEL_ENABLED:-false}
@@ -965,7 +906,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -995,7 +935,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1062,7 +1001,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1092,7 +1030,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1122,7 +1059,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1159,7 +1095,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1203,7 +1138,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1246,7 +1180,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1281,7 +1214,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1310,7 +1242,6 @@ services:
         condition: service_healthy
     environment:
       <<: *worker-env
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1388,7 +1319,6 @@ services:
       redis:
         condition: service_healthy
     environment:
-      LKM_CHAT_TRANSPORT: ${LKM_CHAT_TRANSPORT:-tinode}
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1637,8 +1567,6 @@ volumes:
   opensearch_data:
   pulsar_data:
   rabbitmq_data:
-  # Tinode 聊天附件（fs media handler）；账号/消息在 postgres 的 tinode 库。
-  tinode_media:
   prometheus_data:
   alertmanager_data:
   grafana_data:

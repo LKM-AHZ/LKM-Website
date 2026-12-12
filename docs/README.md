@@ -10,7 +10,7 @@
 | [后端架构与现状](./后端架构与现状.md)             | 后端开发、运维、架构维护者   | LKM-service 的服务拓扑、数据模型、AUTH、Pulsar、GraphQL、可观测性与模块边界 |
 | [Bot平台架构与现状](./Bot平台架构与现状.md)       | Bot 开发、插件作者、运维     | LKMBot 的启动拓扑、消息流水线、平台/Provider/插件、Dashboard 和 LKM SSO 定制                |
 | [社区需求与开发规划](./社区需求与开发规划.md)     | 产品、桌面端、后端、项目协调者 | 一期各业务域的实现现状、差距、优先级与验收口径                                              |
-| [实时协议](./实时协议.md) | 桌面端、Bot、后端 | `/api/v1/ws/events` 的鉴权、真实帧格式、重连补偿及 Tinode 接入 |
+| [实时协议](./实时协议.md) | 桌面端、Bot、后端 | `/api/v1/ws/events` 的鉴权、真实帧格式、重连补偿及 Centrifugo 聊天接入 |
 | [DEPLOYMENT.md](./DEPLOYMENT.md) | 部署执行者、运维 | Compose 生产架构、配置、上线与回滚、备份与恢复演练、可选组件与告警投递 |
 | [BLOG_POSTGRES.md](./BLOG_POSTGRES.md) | 后端开发、部署执行者 | 博客 PostgreSQL 权威存储、版本冲突与维护窗口升级 |
 | [OPS-CHEATSHEET.md](./OPS-CHEATSHEET.md) | 已部署环境的日常运维 | 常用命令速查；不是首次部署教程 |

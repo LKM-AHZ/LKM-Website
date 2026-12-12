@@ -89,8 +89,8 @@ def test_shell_generator_preserves_credential_agreement(tmp_path, conflict):
     required = (
         "LKM_TOTP_ENCRYPTION_KEY", "LKM_VERIFICATION_CODE_PEPPER",
         "LKM_AUTH_HTTP_TOKEN", "POSTGRES_PASSWORD", "MINIO_ROOT_PASSWORD",
-        "LKM_TINODE_API_KEY_SALT", "LKM_TINODE_TOKEN_KEY", "LKM_TINODE_UID_KEY",
-        "LKM_TINODE_AUTH_TOKEN",
+        "LKM_CENTRIFUGO_TOKEN_SECRET", "LKM_CENTRIFUGO_SUBSCRIPTION_SECRET",
+        "LKM_CENTRIFUGO_API_KEY",
     )
     result = subprocess.run([
         "sh", str(ROOT / "deploy/k8s/gen-secret.sh"),

@@ -32,7 +32,7 @@ git submodule status
 | [docs/后端架构与现状.md](./docs/后端架构与现状.md)             | 后端服务拓扑、数据模型、认证、消息链路与模块边界 |
 | [docs/Bot平台架构与现状.md](./docs/Bot平台架构与现状.md)       | Bot 核心、消息流水线、插件生态与管理面板         |
 | [docs/社区需求与开发规划.md](./docs/社区需求与开发规划.md)     | 一期业务现状、差距、优先级与验收口径             |
-| [实时协议](./docs/实时协议.md) | 上传/通知 WebSocket 与 Tinode 聊天接入 |
+| [实时协议](./docs/实时协议.md) | 上传/通知 WebSocket 与 Centrifugo 聊天接入 |
 | [运维速查](./docs/OPS-CHEATSHEET.md) | 已部署环境的更新、排障与备份 |
 | [Kubernetes 部署](./deploy/k8s/README.md) | Kustomize 清单、验证流程与生产限制 |
 | [DEVELOPMENT.md](./docs/DEVELOPMENT.md)                             | 本地开发、环境变量与常用命令                     |
@@ -78,7 +78,7 @@ webf 小程序资源（`assets/webf/` 不进 git）。脚本同时起本地网�
 
 ```sh
 cp .env.example .env
-# 按模板生成并填写所有必填密钥、密码、Tinode 配对 key 和站点身份
+# 按模板生成并填写所有必填密钥、密码、Centrifugo 聊天密钥和站点身份
 sh deploy/jwt/gen-keys.sh
 docker compose config
 docker compose up -d --build
@@ -117,4 +117,4 @@ python -m pytest
 
 发现文档过期时，应在同一个改动中修正文档，并给出可执行的验证命令。
 
-聊天 Tinode → PG/Centrifugo 的实现状态、迁移与割接步骤见 [聊天割接手册](docs/CHAT_CUTOVER.md)；当前尚未执行验证和割接。
+聊天由业务 PG 与 Centrifugo 承载；旧 Tinode 链路及其部署资产已移除，割接手册 `docs/CHAT_CUTOVER.md` 随之删除。

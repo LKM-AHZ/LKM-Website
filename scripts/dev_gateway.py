@@ -6,7 +6,7 @@
 上转发：``/api/v1/auth/*`` → AUTH，其余 → backend。
 
 - 仅供本地开发；不做连接复用。
-- ponytail: 不转发 WebSocket 升级，聊天走独立的 Tinode/网关通道；需要时再补。
+- ponytail: 不转发 WebSocket 升级，聊天走独立的 Centrifugo/网关通道；需要时再补。
 """
 
 from __future__ import annotations

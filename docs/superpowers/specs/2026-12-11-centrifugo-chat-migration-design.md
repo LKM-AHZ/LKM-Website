@@ -276,4 +276,4 @@
 主体实现、迁移工具与部署阶段已写入，实际验证和割接尚未执行。
 协议落地采用同一 UUID subject 的连接/订阅 JWT、connection-bound 房间 token、
 X-API-Key HTTP API，以及 presence API/join-leave/TTL 心跳；不依赖 OSS 不提供的断开 webhook。
-完整交付说明、操作顺序、回滚边界与未执行验收见 [CHAT_CUTOVER](../../CHAT_CUTOVER.md)。
+完整交付说明、操作顺序、回滚边界与未执行验收原见聊天割接手册（`docs/CHAT_CUTOVER.md`，已随 Tinode 移除而删除）。

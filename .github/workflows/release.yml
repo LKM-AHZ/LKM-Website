@@ -6,7 +6,7 @@ on:
       overlay:
         description: HA production overlay
         type: choice
-        options: [rabbitmq, rabbitmq-tls, chat-migration, chat-cutover]
+        options: [rabbitmq, rabbitmq-tls]
         default: rabbitmq
         required: true
 
