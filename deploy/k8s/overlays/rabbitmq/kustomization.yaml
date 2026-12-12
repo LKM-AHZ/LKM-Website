@@ -5,7 +5,43 @@ resources:
   - ../prod
   - rabbitmq.yaml
   - keda-scaledobject.yaml
+  - web-autoscaling.yaml
 patches:
   - path: delete-pulsar-service.yaml
   - path: delete-pulsar-statefulset.yaml
   - path: patch-bus.yaml
+  - path: delete-web-hpa.yaml
+  - target:
+      kind: Deployment
+      name: prometheus
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  # minReplicaCount=2：非零副本间的缩容由 HPA behavior 控制。
+  - target:
+      kind: ScaledObject
+      labelSelector: app.kubernetes.io/component=worker
+    patch: |-
+      - op: add
+        path: /spec/advanced
+        value:
+          restoreToOriginalReplicaCount: false
+          horizontalPodAutoscalerConfig:
+            behavior:
+              scaleDown:
+                stabilizationWindowSeconds: 300
+                policies:
+                  - type: Pods
+                    value: 1
+                    periodSeconds: 60
+              scaleUp:
+                stabilizationWindowSeconds: 0
+                selectPolicy: Max
+                policies:
+                  - type: Pods
+                    value: 2
+                    periodSeconds: 30
+                  - type: Percent
+                    value: 100
+                    periodSeconds: 30

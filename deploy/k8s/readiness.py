@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 
 REVISION = "lkm.dev/dependency-spec"
+CONFIGURATION = "lkm.dev/configuration"
 
 
 @dataclass(frozen=True)
@@ -27,12 +28,42 @@ def fingerprint(value: dict) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def prepare(resources: list[dict]) -> list[Target]:
+def referenced_configmaps(template: dict) -> set[str]:
+    """Collect same-namespace ConfigMaps consumed by a Pod, including init work."""
+    spec = template.get("spec", {})
+    names = set()
+    for container in (*spec.get("initContainers", []), *spec.get("containers", [])):
+        for source in container.get("envFrom", []):
+            if ref := source.get("configMapRef"):
+                names.add(ref["name"])
+        for env in container.get("env", []):
+            if ref := env.get("valueFrom", {}).get("configMapKeyRef"):
+                names.add(ref["name"])
+    for volume in spec.get("volumes", []):
+        if ref := volume.get("configMap"):
+            names.add(ref["name"])
+        for source in volume.get("projected", {}).get("sources", []):
+            if ref := source.get("configMap"):
+                names.add(ref["name"])
+    return names
+
+
+def prepare(
+    resources: list[dict],
+    *,
+    configuration: list[dict] | None = None,
+) -> list[Target]:
     """Stamp deterministic revisions into direct and Operator-owned Pod templates.
 
     The marker changes only with the authored configuration, not on every release.
     Operators must propagate it before old Ready replicas can satisfy the barrier.
+    Direct workloads also include the rendered ConfigMaps that their Pods consume.
     """
+    configmaps = {
+        (r["metadata"].get("namespace", "lkm"), r["metadata"]["name"]): r
+        for r in (resources if configuration is None else configuration)
+        if r["kind"] == "ConfigMap"
+    }
     autoscaled = {
         r["spec"]["scaleTargetRef"]["name"] for r in resources
         if r["kind"] in {"HorizontalPodAutoscaler", "ScaledObject"}
@@ -44,6 +75,17 @@ def prepare(resources: list[dict]) -> list[Target]:
             template = spec["template"]
             annotations = template.setdefault("metadata", {}).setdefault("annotations", {})
             annotations.pop(REVISION, None)
+            annotations.pop(CONFIGURATION, None)
+            namespace = resource["metadata"].get("namespace", "lkm")
+            consumed = {}
+            for ref in sorted(referenced_configmaps(template)):
+                source = configmaps.get((namespace, ref))
+                if source is not None:
+                    consumed[ref] = {
+                        key: source.get(key, {}) for key in ("data", "binaryData")
+                    }
+            if consumed:
+                annotations[CONFIGURATION] = fingerprint(consumed)
             revision = fingerprint(template)
             annotations[REVISION] = revision
             targets.append(Target(kind, name, revision, spec.get("replicas", 1), name in autoscaled))

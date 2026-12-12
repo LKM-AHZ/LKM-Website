@@ -32,6 +32,8 @@ data:
   LKM_AUTH_HTTP_URL: http://auth:8001
   LKM_WEB_WORKERS: "1"
   LKM_WEB_SHUTDOWN_TIMEOUT: "30"
+  LKM_WORKER_SHUTDOWN_TIMEOUT_S: "120"
+  LKM_METRICS_PORT: "9100"
   # 多副本：迁移由独立 Job 执行，应用只校验 schema。
   LKM_USE_ALEMBIC: "true"
   LKM_MIGRATE_ON_START: "false"

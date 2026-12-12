@@ -37,7 +37,36 @@ SIGTERM/Ctrl-C 的退出清理。service/auth 的在线 Alembic 接入同连接 
 backend/auth 预留 60 秒退出，HTTP 请求排空默认 30 秒。备份监督器增加进程组级限时
 停止、强杀和部分启动失败清理。新增迁移取消、信号恢复和备份监督器用例，全部未运行。
 
+**本轮 worker 续进**：新增 `app/worker_runtime.py`，全部 `boot.workers.*` 入口处理
+TERM/INT，先结束订阅及 outbox 主循环，再清理插件、指标、broker、Redis 和数据库。
+RabbitMQ 将当前 handler 和消息确认纳入排空；Pulsar 延长接收线程等待并跟踪 handler
+清理，停止后新收到的消息不再分发。outbox 停止新认领、维持当前轮心跳，当前认领写回后
+才释放 leader 租约，停止时跳过新归档。排空默认 120 秒，K8s/Compose 宽限期 150 秒；
+worker 移除 preStop sleep。新增 `test_worker_drain.py`、`test_worker_runtime.py` 并扩展
+清单回归用例，仍未运行测试、静态检查、渲染或部署。
+
+**本轮配置滚动续进**：直接管理的 Deployment/StatefulSet 模板摘要包含所引用的
+本次清单内 ConfigMap 内容，避免固定名称、相同镜像时的 envFrom 配置变更不滚动。
+覆盖 init container、环境变量与 projected/普通卷；忽略无关 ConfigMap 和纯元数据修改，
+不读取外部 Secret。扩展 `readiness.py` 与发布用例，所有新增场景仍未运行。
+
+**本轮自动扩缩续进**：新增 `deploy/k8s/autoscaling.py`，发布前拒绝同目标多控制器、
+缺失目标和不合法的 HA 区间；迁移成功后交接已有 Deployment 的副本管理。仅从旧
+last-applied 记录移除 replicas，用 UID/资源版本条件更新，再在应用提交中省略 replicas，
+避免高峰发布被默认值缩容或交接时降到 1。新建目标保留初始副本，固定 outbox 不变。
+HPA/KEDA 增加 300 秒缩容稳定窗口、每分钟最多缩 1 个 Pod。新增交接、并发变化及重复
+发布用例，仍未运行检查、渲染或部署。
+
 ## Global Constraints
+
+**底座交付链路收尾（代码已写，未执行验证）**：新增根仓库手动发布工作流，固定根提交
+及 service/auth gitlink，经过契约和源码门禁后构建两个独立镜像，以 digest 生成发布清单。
+生产 CLI 强制核对清单、源码和 overlay，复用初始化/双迁移/副本交接/滚动门禁；移除
+service CI 直接更新镜像的旁路。新增 `release_bundle.py`、`rps_readiness.py` 及回归用例。
+RabbitMQ 生产入口用 KEDA 为 backend/auth 组合 CPU 与 RPS，沿用同名 HPA 有条件交接，
+启用内置 Prometheus；私有 9100 监听按 Pod 抓取完成请求计数，排除探针和 WS。
+应用滚动后要求当前全部 Pod 的 up/速率样本覆盖，缺失数据不按零负载放行。
+本轮未运行任何检查、构建、工作流、发布或集群验证；后续验证和故障演练步骤保持待办。
 
 - 1 节点档不承诺节点故障容忍；HA 验收只在 ≥3 节点执行。
 - 应用 Pod 固定 `LKM_WEB_WORKERS=1`，用副本扩容。
@@ -412,6 +441,10 @@ Job 替换使用 UID 条件并等待旧 Pod 清理，完成状态绑定本次 Jo
 增加只读状态报告和本地中断处理，异常清理不掩盖原始失败，远端活跃 Job 不自动终止。
 backend/auth 的 Pod 宽限期调为 60 秒，HTTP 排空预算默认 30 秒；保留 10 秒 preStop，
 为 lifespan 释放连接和后台任务留余量。迁移 Job 的信号清理预算为 120 秒。
+队列 worker/outbox 统一信号退出，默认排空 120 秒并预留 150 秒容器宽限期；
+完成当前工作后再释放连接和租约。worker 无 Service 摘流需求，移除原先的 preStop sleep。
+重复发布将自动扩缩目标的 replicas 留给控制器，先以 UID/资源版本保护旧 apply 记录的
+交接；HPA 和 KEDA 缩容窗口 300 秒、每分钟最多缩 1 个 Pod，避免与排空窗口叠加突降。
 
 **Files:**
 - Modify: `deploy/k8s/base/app/backend.yaml`
@@ -427,11 +460,21 @@ backend/auth 的 Pod 宽限期调为 60 秒，HTTP 排空预算默认 30 秒；�
 - Test: `tests/test_k8s_readiness.py`
 - Create: `deploy/k8s/release_control.py`
 - Test: `tests/test_k8s_release_control.py`
+- Create: `LKM-service/app/worker_runtime.py`、`LKM-service/app/bus/drain.py`
+- Modify: `LKM-service/app/bus/consumer.py`、`LKM-service/app/bus/transports/rabbitmq.py`
+- Modify: `LKM-service/app/outbox_relay.py`、`LKM-service/boot/workers/`
+- Modify: `LKM-service/app/config.py`、`LKM-service/pyproject.toml`
+- Modify: `docker-compose.yml`、`deploy/k8s/base/kustomization.yaml`
+- Test: `LKM-service/tests/test_worker_drain.py`、`LKM-service/tests/test_worker_runtime.py`
+- Create: `deploy/k8s/autoscaling.py`
+- Test: `tests/test_k8s_autoscaling.py`
 
 **Interfaces:**
 - backend 3 副本 RollingUpdate（`maxUnavailable: 0`）；auth 3；每个 worker 2；
-  Pod 反亲和/`topologySpreadConstraints`、PDB、`preStop` 10s；backend/auth 宽限期 60s，worker 30s。
+  Pod 反亲和/`topologySpreadConstraints`、PDB；backend/auth `preStop` 10s、宽限期 60s；
+  worker 无 preStop、排空 120s、宽限期 150s。
 - backend HPA 3→10，auth 2→6；worker 用 KEDA RabbitMQ lag 扩。
+- 已有扩缩目标发布时省略 replicas；首次创建保留清单初始副本。缩容窗口 300s，限 1 Pod/60s。
 - `LKM_MIGRATE_ON_START=false`，迁移由 Job 执行。
 
 - [x] **Step 1: 改清单**：通过 `release.py` 先执行 auth 再执行 biz，两者成功后才滚动 app。

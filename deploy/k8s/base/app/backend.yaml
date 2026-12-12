@@ -35,9 +35,9 @@ spec:
   selector:
     app.kubernetes.io/name: backend
   ports:
-    - name: http
-      port: 8000
-      targetPort: http
+    - name: metrics
+      port: 9100
+      targetPort: metrics
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -86,6 +86,8 @@ spec:
           ports:
             - name: http
               containerPort: 8000
+            - name: metrics
+              containerPort: 9100
           lifecycle:
             preStop:
               exec:

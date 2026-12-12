@@ -65,6 +65,8 @@ spec:
           ports:
             - name: http
               containerPort: 8001
+            - name: metrics
+              containerPort: 9100
           lifecycle:
             preStop:
               exec:

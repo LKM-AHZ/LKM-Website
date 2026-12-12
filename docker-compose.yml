@@ -10,6 +10,11 @@ x-otel-env: &otel-env
 x-worker-limits: &worker-limits
   mem_limit: 1g
   cpus: 1.0
+  stop_grace_period: ${LKM_WORKER_STOP_GRACE_PERIOD:-150s}
+
+x-worker-env: &worker-env
+  <<: *otel-env
+  LKM_WORKER_SHUTDOWN_TIMEOUT_S: ${LKM_WORKER_SHUTDOWN_TIMEOUT_S:-120}
 
 x-bot-sso-env: &bot-sso-env
   LKM_BOT_SSO_AUDIENCE: ${LKM_BOT_SSO_AUDIENCE:-lkm:bot}
@@ -920,7 +925,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -949,7 +954,7 @@ services:
       minio:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1016,7 +1021,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1046,7 +1051,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1076,7 +1081,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1113,7 +1118,7 @@ services:
       auth:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1156,7 +1161,7 @@ services:
       auth:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1198,7 +1203,7 @@ services:
       auth:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1232,7 +1237,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
@@ -1260,7 +1265,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      <<: *otel-env
+      <<: *worker-env
       LKM_ENV: production
       LKM_TOTP_ENCRYPTION_KEY: ${LKM_TOTP_ENCRYPTION_KEY:?生产需设置 LKM_TOTP_ENCRYPTION_KEY}
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}

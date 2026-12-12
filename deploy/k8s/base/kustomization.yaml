@@ -45,6 +45,7 @@ resources:
   # 应用层
   - app/backend.yaml
   - app/auth.yaml
+  - app/auth-metrics.yaml
   - app/workers.yaml
   - app/scaling.yaml
   - app/migrate-jobs.yaml
@@ -161,17 +162,34 @@ patches:
         value:
           fsGroup: 10001
           fsGroupChangePolicy: OnRootMismatch
-  # 各 worker 的主容器统一预留退出时间，避免十份重复配置。
+  # TERM 立即停止接单；120s 当前任务排空预算之外留出连接/事务清理时间。
   - target:
       kind: Deployment
       labelSelector: app.kubernetes.io/component=worker
     patch: |-
       - op: add
         path: /spec/template/spec/terminationGracePeriodSeconds
-        value: 30
+        value: 150
+  # HPA 保留低负载观测窗口，并限制同时进入终止流程的副本数。
+  - target:
+      kind: HorizontalPodAutoscaler
+    patch: |-
       - op: add
-        path: /spec/template/spec/containers/0/lifecycle
+        path: /spec/behavior
         value:
-          preStop:
-            exec:
-              command: ['sh', '-c', 'sleep 10']
+          scaleDown:
+            stabilizationWindowSeconds: 300
+            policies:
+              - type: Pods
+                value: 1
+                periodSeconds: 60
+          scaleUp:
+            stabilizationWindowSeconds: 0
+            selectPolicy: Max
+            policies:
+              - type: Pods
+                value: 2
+                periodSeconds: 30
+              - type: Percent
+                value: 100
+                periodSeconds: 30

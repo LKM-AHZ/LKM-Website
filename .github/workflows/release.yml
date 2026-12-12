@@ -1,0 +1,173 @@
+name: Platform release
+
+on:
+  workflow_dispatch:
+    inputs:
+      overlay:
+        description: HA production overlay
+        type: choice
+        options: [rabbitmq, rabbitmq-tls]
+        default: rabbitmq
+        required: true
+
+permissions:
+  contents: read
+
+# Do not cancel a release which may already be running database migrations.
+concurrency:
+  group: lkm-production-release
+  cancel-in-progress: false
+
+jobs:
+  contracts:
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/contracts.yml
+    secrets: inherit
+
+  source-gates:
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ${{ vars.CI_POSTGRES_PASSWORD || 'postgres' }}
+          POSTGRES_DB: lkm
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd 'pg_isready -U postgres'
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PYTEST_RUNNING: '1'
+      PYTHONPATH: ../LKM-auth
+      LKM_DB_PASSWORD: ${{ vars.CI_POSTGRES_PASSWORD || 'postgres' }}
+      LKM_AUTH_DB_PASSWORD: ${{ vars.CI_POSTGRES_PASSWORD || 'postgres' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Check out the exact application gitlinks
+        run: git submodule update --init LKM-service LKM-auth
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+      - name: Install pinned source dependencies
+        working-directory: LKM-service
+        run: uv sync --frozen
+      - name: Create the isolated authentication test database
+        env:
+          PGPASSWORD: ${{ vars.CI_POSTGRES_PASSWORD || 'postgres' }}
+        run: psql -h localhost -U postgres -c 'CREATE DATABASE lkm_auth'
+      - name: Source and schema gates for this exact pair
+        working-directory: LKM-service
+        run: |
+          set -euo pipefail
+          uv run ruff check --config pyproject.toml app boot scripts ../LKM-auth/auth
+          uv run ty check --extra-search-path ../LKM-auth app boot scripts ../LKM-auth/auth
+          uv run lint-imports
+          uv run python scripts/check_raw_sql.py
+          uv run python scripts/check_migrations.py
+          uv run python scripts/check_schema_drift.py
+          uv run pytest -q
+          uv run --with 'testcontainers[postgres,redis]==4.15.0' pytest -m integration -q
+
+  release:
+    needs: [contracts, source-gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SERVICE_IMAGE: ${{ vars.REGISTRY_SERVICE_IMAGE }}
+      AUTH_IMAGE: ${{ vars.REGISTRY_AUTH_IMAGE }}
+      KUBECTL_VERSION: ${{ vars.KUBECTL_VERSION }}
+      OVERLAY: ${{ inputs.overlay }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Check out the exact application gitlinks
+        run: git submodule update --init LKM-service LKM-auth
+      - name: Resolve pinned sources and require release configuration
+        id: source
+        run: |
+          set -euo pipefail
+          : "${SERVICE_IMAGE:?Set REGISTRY_SERVICE_IMAGE}"
+          : "${AUTH_IMAGE:?Set REGISTRY_AUTH_IMAGE}"
+          : "${KUBECTL_VERSION:?Set KUBECTL_VERSION to match the target cluster}"
+          test "$SERVICE_IMAGE" != "$AUTH_IMAGE"
+          printf 'service=%s\n' "$(git -C LKM-service rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf 'auth=%s\n' "$(git -C LKM-auth rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install the pinned cluster client
+        run: bash deploy/k8s/ci/install-kubectl.sh
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to the image registry
+        env:
+          REGISTRY_HOST: ${{ vars.REGISTRY_HOST || 'ghcr.io' }}
+          REGISTRY_USER: ${{ vars.REGISTRY_USER || github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN || github.token }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY_HOST" \
+            -u "$REGISTRY_USER" --password-stdin
+      - name: Build and publish the business image
+        id: service
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: LKM-service
+          push: true
+          tags: ${{ env.SERVICE_IMAGE }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ steps.source.outputs.service }}
+          cache-from: type=gha,scope=lkm-service
+          cache-to: type=gha,mode=max,scope=lkm-service
+      - name: Build and publish the authentication image
+        id: auth
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: LKM-auth
+          push: true
+          tags: ${{ env.AUTH_IMAGE }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ steps.source.outputs.auth }}
+          cache-from: type=gha,scope=lkm-auth
+          cache-to: type=gha,mode=max,scope=lkm-auth
+      - name: Create the immutable two-image release bundle
+        env:
+          SERVICE_DIGEST: ${{ steps.service.outputs.digest }}
+          AUTH_DIGEST: ${{ steps.auth.outputs.digest }}
+        run: |
+          python3 deploy/k8s/release_bundle.py --overlay "$OVERLAY" \
+            --service-image "$SERVICE_IMAGE@$SERVICE_DIGEST" \
+            --auth-image "$AUTH_IMAGE@$AUTH_DIGEST" \
+            --output "$RUNNER_TEMP/release-bundle.json"
+      - name: Configure the pinned cluster context
+        env:
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG_B64 }}
+          RELEASE_CONTEXT: ${{ vars.KUBE_CONTEXT }}
+        run: |
+          set -euo pipefail
+          : "${KUBE_CONFIG_B64:?Set KUBE_CONFIG_B64 in production}"
+          : "${RELEASE_CONTEXT:?Set KUBE_CONTEXT in production}"
+          umask 077
+          printf '%s' "$KUBE_CONFIG_B64" | base64 --decode > "$RUNNER_TEMP/kubeconfig"
+          printf 'KUBECONFIG=%s\n' "$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+          printf 'LKM_KUBE_CONTEXT=%s\n' "$RELEASE_CONTEXT" >> "$GITHUB_ENV"
+      - name: Release through initialization and both migration gates
+        run: |
+          uv run --no-project --with 'PyYAML==6.0.2' python deploy/k8s/release.py \
+            "$OVERLAY" --bundle "$RUNNER_TEMP/release-bundle.json" --apply
+      - name: Archive the non-secret release identity
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-bundle-${{ github.sha }}-${{ inputs.overlay }}
+          path: ${{ runner.temp }}/release-bundle.json
+          if-no-files-found: ignore
+      - name: Record the successful source/image combination
+        run: |
+          printf '### Platform release completed\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/release-bundle.json" >> "$GITHUB_STEP_SUMMARY"
+          printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"

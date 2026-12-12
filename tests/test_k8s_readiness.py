@@ -43,6 +43,73 @@ def test_old_operator_pods_cannot_pass_the_new_revision_barrier():
     assert not readiness.ready(None, target)
 
 
+def test_fixed_name_configmap_rolls_consumers_without_changing_image():
+    desired, _, live = workload()
+    desired["spec"]["template"]["spec"]["containers"][0]["envFrom"] = [
+        {"configMapRef": {"name": "app-config"}},
+    ]
+    config = {"kind": "ConfigMap", "metadata": {"name": "app-config"},
+              "data": {"LKM_WORKER_SHUTDOWN_TIMEOUT_S": "120"}}
+    first, = readiness.prepare([desired], configuration=[config])
+    live = copy.deepcopy(desired)
+    live["metadata"]["generation"] = 2
+    live["status"] = {
+        "observedGeneration": 2, "replicas": 3, "updatedReplicas": 3,
+        "readyReplicas": 3, "availableReplicas": 3,
+    }
+    assert readiness.ready(live, first)
+    config["data"]["LKM_WORKER_SHUTDOWN_TIMEOUT_S"] = "90"
+    changed, = readiness.prepare([desired], configuration=[config])
+    assert changed.revision != first.revision
+    assert not readiness.ready(live, changed)
+    assert readiness.prepare([desired], configuration=[config]) == [changed]
+
+
+def test_config_metadata_and_unrelated_maps_do_not_force_rollouts():
+    desired, _, _ = workload()
+    desired["spec"]["template"]["spec"]["containers"][0]["envFrom"] = [
+        {"configMapRef": {"name": "used"}},
+    ]
+    used = {"kind": "ConfigMap", "metadata": {"name": "used"},
+            "data": {"a": "1", "b": "2"}}
+    unrelated = {"kind": "ConfigMap", "metadata": {"name": "other"},
+                 "data": {"c": "3"}}
+    first = readiness.prepare([desired], configuration=[used, unrelated])
+    used["metadata"].update(resourceVersion="23", annotations={"note": "changed"})
+    used["data"] = {"b": "2", "a": "1"}
+    unrelated["data"]["c"] = "4"
+    assert readiness.prepare([desired], configuration=[unrelated, used]) == first
+
+
+@pytest.mark.parametrize("spec", [
+    {"initContainers": [{"env": [{"valueFrom": {"configMapKeyRef": {
+        "name": "used", "key": "value",
+    }}}]}]},
+    {"volumes": [{"configMap": {"name": "used"}}]},
+    {"volumes": [{"projected": {"sources": [{"configMap": {"name": "used"}}]}}]},
+])
+def test_init_and_projected_configmaps_participate_in_revision(spec):
+    desired, _, _ = workload()
+    desired["spec"]["template"]["spec"].update(spec)
+    config = {"kind": "ConfigMap", "metadata": {"name": "used"},
+              "binaryData": {"value": "YQ=="}}
+    first = readiness.prepare([desired], configuration=[config])
+    config["binaryData"]["value"] = "Yg=="
+    assert readiness.prepare([desired], configuration=[config]) != first
+
+
+def test_same_name_map_in_another_namespace_does_not_change_pods():
+    desired, _, _ = workload()
+    desired["spec"]["template"]["spec"]["volumes"] = [
+        {"configMap": {"name": "used"}},
+    ]
+    external = {"kind": "ConfigMap", "metadata": {"name": "used", "namespace": "other"},
+                "data": {"a": "1"}}
+    assert readiness.prepare([desired], configuration=[external]) == (
+        readiness.prepare([desired])
+    )
+
+
 def test_on_delete_statefulset_needs_updated_replicas():
     _, target, live = workload("StatefulSet")
     live["spec"]["updateStrategy"] = {"type": "OnDelete"}

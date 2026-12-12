@@ -11,7 +11,8 @@ HA 档的故障演练仍需在真实 ≥3 节点集群完成。第三方 CRD（R
 RabbitMQ Cluster Operator、KEDA）必须先安装，否则 apply 会报 no matches for kind。
 
 当前代码还包含后续的 Patroni 入口、MinIO 拓扑及备份 TLS、证书轮换、LiveKit Sentinel
-和发布保护改动。这些改动及新增 rabbitmq-tls overlay 均未运行检查或重新渲染，
+和发布保护改动，后续又补充 worker 排空及退出清理。这些改动及新增 rabbitmq-tls overlay
+均未运行检查或重新渲染，
 上面的历史渲染记录不覆盖当前版本。
 
 ## 前置条件
@@ -30,7 +31,7 @@ RabbitMQ Cluster Operator、KEDA）必须先安装，否则 apply 会报 no matc
 | `overlays/prod/` | 生产域名、站点身份、TLS、LoadBalancer、Redis Sentinel 和 Pulsar |
 | `overlays/rabbitmq/` | **HA 生产入口**，继承 prod，以 RabbitMQ 3 节点替换 Pulsar，启用 KEDA |
 | `overlays/rabbitmq-tls/` | 可选 cert-manager 生产入口，继承 rabbitmq 并自动续签证书 |
-| `release.py` | 分阶段发布，等待两条迁移链完成后才更新应用 |
+| `release.py`、`autoscaling.py` | 分阶段发布、迁移门禁和副本管理交接 |
 | `components/redis-dragonfly/` | Redis 的 Dragonfly 替换组件 |
 | `signoz/` | 可选 SigNoz 清单 |
 | `gen-secret.sh`、`gen-tls.sh` | 应用 Secret 与网关证书 Secret |
@@ -78,7 +79,7 @@ kind 使用单 Redis 和 RWO，不含第三方 CR。
 # 只预览分组和迁移镜像，不访问集群
 python3 deploy/k8s/release.py rabbitmq
 # 确认目标集群、密钥、镜像版本及兼容性后发布
-python3 deploy/k8s/release.py rabbitmq --apply
+python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply
 ```
 
 1. 脚本在 `lkm` 命名空间创建 `lkm-release-lock` ConfigMap，防止两个发布同时执行。
@@ -94,7 +95,8 @@ python3 deploy/k8s/release.py rabbitmq --apply
    删除旧 Job 使用 UID 条件和 Foreground 传播，等待旧 Job/Pod 清理完成才创建新 Job。
    新 Job 和 Pod 模板记录 release owner，等待过程同时核对 UID 与 owner；同名替换 Job
    的 Complete 状态不能放行后续阶段。
-4. 两个 Job 均成功后提交应用和扩缩规则，等待各 Deployment 滚动完成。
+4. 两个 Job 均成功后进入 `replica-ownership` 阶段，将已有自动扩缩 Deployment 的副本
+   管理交给 HPA/KEDA，再提交应用和扩缩规则，等待各 Deployment 滚动完成。
    kind 会刷新本地镜像对应的 Pod，以便重用相同标签。
 
 就绪判断会同时核对 Pod 模板配置摘要、控制器观察到的 generation、更新/就绪副本和
@@ -146,11 +148,68 @@ Redis 租约仍用于原有启动协调，不承担 Alembic 最终互斥。`crea
 
 ### 扩缩配置
 
+RabbitMQ 生产入口现在由 KEDA 为 backend/auth 各管理一个同名 HPA，组合 CPU 70% 与
+Prometheus RPS 触发器，范围仍为 backend 3–10、auth 2–6。kind/prod 的基础入口保留
+原 CPU HPA。九组队列消费者的 RabbitMQ 触发器不变。生产路径自动启用内置 Prometheus；
+集群必须预装 KEDA 和 metrics-server。发布前会读取扩缩对象和 metrics API，前置组件
+缺失时停止。切换时 KEDA 沿用 `backend`/`auth` HPA 名称并显式声明交接；发布器拒绝
+不同名称、不同所有者的旧控制器，也拒绝用基础 CPU HPA 覆盖已被 KEDA 管理的目标。
+
+backend/auth 的内部指标监听为 9100，经各自 headless Service 逐 Pod 抓取。NetworkPolicy
+允许同命名空间的 Prometheus Pod 访问该端口，API 的 8000/8001 入口规则保持开放。
+此限制需要集群 CNI 支持 NetworkPolicy。auth 公共 API 不增加 `/metrics`，专用监听仅
+导出本进程的低基数请求计数；backend 专用监听同时导出已有业务指标。
+`lkm_http_requests_total{service="backend|auth"}` 仅在 HTTP 响应完成后增加，排除探针、
+指标抓取和 WebSocket。RPS 阈值初设 backend 50、auth 30 请求/秒/Pod，属于待压测调整的
+起点。Prometheus 取两分钟速率，空结果按错误处理，不使用 `or vector(0)` 掩盖采集失败。
+应用滚动后增加最多五分钟的 `rps-readiness` 门禁，按当前 Endpoints 中的 Pod 地址逐一
+要求 up 与速率样本覆盖；缺失、非有限值或数量不齐均不报告发布完成。
+参考 [KEDA Prometheus scaler](https://keda.sh/docs/2.18/scalers/prometheus/)。
+
 backend 和 auth 初始各 3 副本，CPU HPA 范围分别为 3–10 和 2–6。每组 worker 初始
-2 副本，按主机分散调度，独立 PDB 保留至少 1 个可用副本。应用 Pod 退出前等待
-10 秒供摘流传播。backend/auth 的终止宽限期为 60 秒，Uvicorn 请求排空预算由
+2 副本，按主机分散调度，独立 PDB 保留至少 1 个可用副本。backend/auth 退出前等待
+10 秒供摘流传播，终止宽限期为 60 秒，Uvicorn 请求排空预算由
 `LKM_WEB_SHUTDOWN_TIMEOUT` 控制（默认 30 秒），剩余时间用于 lifespan 清理；增大该值时
-需同步增大 Pod 宽限期。worker 仍使用 30 秒终止宽限期。
+需同步增大 Pod 宽限期。
+
+已有的 HPA/KEDA Deployment 在发布时不写 `spec.replicas`，由扩缩控制器继续管理当前
+数量；首次创建仍使用清单中的初始副本。旧的 client-side apply 记录若包含 replicas，
+先仅删除记录中的该字段，再提交不含该字段的应用模板，避免直接删除时降到默认的 1。
+更新旧记录使用原子 JSON Patch 核对 UID 和资源版本；并发更新或替换时停止发布，
+不会将旧记录强行写回。所有记录先读取并解析，格式错误时不开始交接。
+这一流程遵循 Kubernetes 的[迁移到自动扩缩说明](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#migrating-deployments-and-statefulsets-to-horizontal-autoscaling)。
+
+本入口支持同一命名空间内、最小副本至少为 1 的常驻 Deployment。清单中同一目标同时
+配置 HPA 和 KEDA、目标缺失、初始副本越界都会在变更前拒绝。已有目标正在删除或已缩到
+0 时停止交接，避免重新激活维护停用的工作负载；停用声明中的目标需同时移除其扩缩器。
+固定副本的 outbox 不参与交接。调整 min/max 后，副本变化由扩缩控制器完成。
+交接后若后续阶段失败，已修改的 apply 记录可保留，重复发布不重复改写已交接字段。
+
+CPU HPA 和九组 KEDA 消费者采用相同的缩容策略：稳定窗口 300 秒，每 60 秒最多减少
+1 个 Pod；扩容无稳定等待，每 30 秒可增加 2 个 Pod 或 100%，取允许变化较大的策略。
+KEDA 使用 `advanced.horizontalPodAutoscalerConfig.behavior` 配置非零副本之间的变化，
+并保持 `restoreToOriginalReplicaCount=false`，不在删除伸缩器时恢复历史初始副本数。
+字段对应 [KEDA 2.18 的 HPA 配置](https://keda.sh/docs/2.18/reference/scaledobject-spec/#horizontalpodautoscalerconfig)。
+本轮交接实现、扩缩清单和回归用例仍未运行验证。
+
+worker 的 `boot.workers.*` 入口统一处理 TERM/INT，停止接单后等待已接收任务完成。
+排空预算由 `LKM_WORKER_SHUTDOWN_TIMEOUT_S` 控制（默认 120 秒）；Pod 宽限期为 150 秒，
+不再设置固定 sleep 的 preStop。RabbitMQ 在 handler 及 ack/reject 完成后才关闭迭代器和
+连接；超时取消 handler，并等待其事务清理，再由连接关闭使未确认消息重新投递。
+Pulsar 设置停止标记，收取返回时若已停止则负确认而不再分发；等待接收线程并收尾异步
+handler 后才允许关闭连接池。outbox 停止领取新行、完成当前认领的投递与状态写回，
+保留轮内心跳，之后释放 leader 租约；停止后不启动新归档。
+
+统一退出入口依次清理插件、指标发布、消息连接、ClickHouse、Redis、数据库与追踪。
+排空超时后的取消依赖 handler 配合，超过 Pod 窗口仍由 kubelet 终止。突然断电、
+broker 断连或在确认前中断仍可能重投，handler 和 event_id 账本继续承担幂等责任。
+上述退出流程及新增回归用例尚未执行验证。
+
+发布摘要同时纳入 Deployment/StatefulSet 实际引用的已渲染 ConfigMap 内容，覆盖
+envFrom、单个环境变量、init container、普通卷和 projected 卷。即使镜像及 ConfigMap
+名称不变，配置变更也会触发滚动；只改无关 ConfigMap 或其标签、注释不强制重启。
+摘要限定同一命名空间，仅使用本次清单中的 ConfigMap，不读取外部 Secret 内容。
+外部 Secret/ConfigMap 的轮换仍按各组件的热加载或人工重启流程处理。
 
 rabbitmq 下的 9 组消费者复用 `lkm-secrets` 中的 RabbitMQ 账号密码，按
 [KEDA 队列长度规则](https://keda.sh/docs/2.18/scalers/rabbitmq-queue/)在 2–8 副本间扩缩，
@@ -245,7 +304,7 @@ allow_degradation 策略降级，应用侧鉴权和防爆破继续决定是否�
 
 使用 cert-manager 时不再运行两个手工证书生成器，避免覆盖受管 Secret。
 内部 CA 的引导根可由组件创建；已有内部 PKI 可替换这些 Issuer 配置。
-发行流程为 `python3 deploy/k8s/release.py rabbitmq-tls --apply`，镜像仍在 prod 中固定。
+发行流程为 `python3 deploy/k8s/release.py rabbitmq-tls --bundle /tmp/release-bundle.json --apply`，镜像由发布清单中的 digest 固定。
 此入口未做渲染和集群验证，证书续签及两份网关的实际 TLS serial 均待演练。
 
 LiveKit 生产配置直接使用 [官方 Sentinel 字段](https://github.com/livekit/livekit/blob/master/config-sample.yaml)，
@@ -461,3 +520,34 @@ kubectl kustomize deploy/k8s/overlays/kind --load-restrictor LoadRestrictionsNon
 渲染结果包含 Namespace；删除 namespace 会删除其中的 Secret、PVC 等资源，存储回收还受
 PV reclaim policy 影响。卸载前完成备份，不应将此命令当作无数据影响的“回退到 Compose”。
 两套环境之间的数据迁移需要单独验证。
+
+
+## 双镜像发布清单与 CI
+
+根仓库的手动 `Platform release` 工作流负责生产交付，限主分支和 RabbitMQ HA 入口。
+根契约门禁和 service/auth 固定 gitlink 的源码/schema 测试通过后，才进入 production
+环境构建两个独立镜像并调用本目录的发布器。CI 发布并发不取消已运行的实例，集群内仍
+由 owner/UID 发布锁互斥。service 的旧镜像更新旁路已移除。
+
+发布所需仓库变量及环境 Secret 见 [部署手册](../../docs/DEPLOYMENT.md#后端-ci-生产部署)。
+清单只记录 schema_version、根/service/auth 提交、overlay 及两个完整镜像 digest，不包含
+凭据。生成、预览和发布示例（仅为操作说明，本轮未执行）：
+
+```sh
+python3 deploy/k8s/release_bundle.py --overlay rabbitmq \
+  --service-image 'registry.example/lkm-service@sha256:<64位摘要>' \
+  --auth-image 'registry.example/lkm-auth@sha256:<64位摘要>' \
+  --output /tmp/release-bundle.json
+python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json
+python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply
+```
+
+先检出选定根提交和对应子模块。生成与消费清单时均核对 gitlink 与实际 HEAD，并拒绝
+未提交的根源码或两个构建上下文；清单应放在 checkout 外。镜像映射同时覆盖迁移 Job、
+应用及引用同一镜像的 init container。其他基础设施镜像保持 overlay 中的版本。
+生产 `--apply` 必须带 bundle；kind 本地验证入口与只读 `--status` 保持独立。
+
+发布完成意味着初始化、两条迁移、新工作负载和 RPS 采集门禁全部通过；构建/推送成功
+本身不代表已部署。失败可能保留已完成迁移及基础设施变化，重试仍走同一套互斥和门禁。
+归档用于追溯与重发，不会回退数据库；代码回滚须另行确认当前 schema 的兼容性。
+当前新增工作流、指标监听、控制器交接和回归用例均未运行验证。

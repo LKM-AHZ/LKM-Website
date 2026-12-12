@@ -15,14 +15,21 @@ import time
 import uuid
 from functools import cache
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
 if __package__:
+    from . import autoscaling
+    from . import release_bundle
+    from . import rps_readiness
     from .rabbitmq_credentials import build_credentials
     from . import readiness
     from . import release_control as control
 else:
+    import autoscaling
+    import release_bundle
+    import rps_readiness
     from rabbitmq_credentials import build_credentials
     import readiness
     import release_control as control
@@ -453,8 +460,57 @@ def wait_dependencies(infra: list[dict], targets: list[readiness.Target]) -> Non
     wait_workloads([t for t in targets if t.name in critical], timeout=1800)
 
 
-def deploy(docs: list[dict], *, overlay: str, preview: bool = False) -> None:
+def ensure_autoscalers(apps: list[dict]) -> None:
+    hpas = json.loads(kubectl("get", "hpa", "-o", "json", "--request-timeout=15s"))["items"]
+    scaled = []
+    if any(r["kind"] == "ScaledObject" for r in apps):
+        scaled = json.loads(kubectl(
+            "get", "scaledobjects.keda.sh", "-o", "json", "--request-timeout=15s",
+        ))["items"]
+        if any(t["type"] == "cpu" for r in apps if r["kind"] == "ScaledObject"
+               for t in r["spec"].get("triggers", [])):
+            kubectl("get", "--raw", "/apis/metrics.k8s.io/v1beta1/namespaces/lkm/pods",
+                    "--request-timeout=15s")
+    autoscaling.check_live(apps, hpas, scaled)
+
+
+def wait_rps(apps: list[dict], *, timeout: int = 300) -> None:
+    pending = rps_readiness.web_targets(apps)
+    deadline = time.monotonic() + timeout
+    while pending and time.monotonic() < deadline:
+        control.check()
+        for name in list(pending):
+            query = rps_readiness.coverage_query(
+                name, read_resource("deployment", name),
+                read_resource("endpoints", name + "-headless"),
+            )
+            if query is None:
+                continue
+            path = (
+                "/api/v1/namespaces/lkm/services/prometheus:9090/proxy/api/v1/query?query="
+                + quote(query, safe="")
+            )
+            try:
+                response = json.loads(kubectl("get", "--raw", path, "--request-timeout=15s"))
+                if rps_readiness.covered(response):
+                    pending.remove(name)
+                    print(f"RPS 就绪 {name}", flush=True)
+            except (subprocess.CalledProcessError, ValueError):
+                pass  # Retry transient Prometheus/scrape startup; never substitute zero.
+        if pending:
+            time.sleep(5)
+    if pending:
+        raise RuntimeError("当前 HTTP Pod 的 RPS 数据未就绪: " + ", ".join(sorted(pending)))
+
+
+def deploy(
+    docs: list[dict], *, overlay: str, preview: bool = False, bundle: dict | None = None,
+) -> None:
     docs = copy.deepcopy(docs)
+    if bundle is not None:
+        if bundle.get("overlay") != overlay:
+            raise ValueError("release bundle overlay does not match the requested target")
+        release_bundle.pin_images(docs, bundle)
     infra, jobs, apps = split(docs)
     init_jobs = {
         r["metadata"]["name"]: r for r in infra
@@ -471,8 +527,11 @@ def deploy(docs: list[dict], *, overlay: str, preview: bool = False) -> None:
         r["kind"] == "Job" and r["metadata"]["name"] in INIT_JOBS
     )]
     prepare_apps(apps, jobs, local=overlay == "kind" and not preview)
-    infra_targets = readiness.prepare(infra)
-    app_targets = readiness.prepare(apps)
+    scaling = autoscaling.targets(apps)
+    # Fixed-name ConfigMaps (envFrom and mounted files) must change the Pod
+    # revision too; an unchanged image/template alone would leave old env alive.
+    infra_targets = readiness.prepare(infra, configuration=docs)
+    app_targets = readiness.prepare(apps, configuration=docs)
     print(
         f"{overlay} 依赖 {len(infra)} 项就绪 → minio-init → "
         f"migrate-auth → migrate-biz → 应用 {len(apps)} 项"
@@ -495,6 +554,7 @@ def deploy(docs: list[dict], *, overlay: str, preview: bool = False) -> None:
         ensure_stateful_transitions(infra)
         ensure_livekit(infra)
         ensure_shared_volume(docs)
+        ensure_autoscalers(apps)
         if overlay == "kind":
             # 旧版 base 曾把 Sentinel 控制器带入 kind。先停掉旧写入方，
             # 再让 selector Service 交回 Kubernetes 自动维护 Endpoints。
@@ -513,16 +573,21 @@ def deploy(docs: list[dict], *, overlay: str, preview: bool = False) -> None:
         for name in MIGRATIONS:
             session.phase("migration:" + name)
             run_job(jobs[name], finished.get(name))
+        session.phase("replica-ownership")
+        autoscaling.handoff(apps, scaling, read=read_resource, write=session.write)
         session.phase("applications")
         apply(apps)
         wait_workloads(app_targets)
         wait_workloads([t for t in infra_targets if t.kind == "Deployment"])
+        session.phase("rps-readiness")
+        wait_rps(apps)
         session.phase("complete")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("overlay", choices=("kind", "prod", "rabbitmq", "rabbitmq-tls"))
+    parser.add_argument("--bundle", type=Path, help="固定源码与双镜像 digest 的发布清单")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="发布到当前 kubectl 上下文")
     mode.add_argument("--status", action="store_true", help="只读取发布锁和初始化/迁移 Job 状态")
@@ -530,12 +595,17 @@ def main() -> None:
     if args.status:
         print(json.dumps(release_report(), ensure_ascii=False, indent=2))
         return
+    if args.apply and args.overlay != "kind" and args.bundle is None:
+        parser.error("生产发布必须提供 --bundle，固定两仓源码和两个镜像 digest")
+    bundle = release_bundle.load(
+        args.bundle, repo=Path(__file__).resolve().parents[2], overlay=args.overlay,
+    ) if args.bundle else None
     raw = subprocess.check_output([
         KUBECTL, "kustomize", str(OVERLAYS / args.overlay),
         "--load-restrictor", "LoadRestrictionsNone",
     ])
     docs = list(yaml.safe_load_all(raw))
-    deploy(docs, overlay=args.overlay, preview=not args.apply)
+    deploy(docs, overlay=args.overlay, preview=not args.apply, bundle=bundle)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from deploy.k8s.rabbitmq_credentials import build_credentials, operator_secret
+from deploy.k8s.autoscaling import LAST_APPLIED
 
 ROOT = Path(__file__).resolve().parents[1]
 K8S = ROOT / "deploy/k8s"
@@ -51,7 +52,8 @@ def test_only_rabbitmq_scales_queue_consumers(overlays):
         {"parameter": "username", "name": "lkm-secrets", "key": "RABBITMQ_DEFAULT_USER"},
         {"parameter": "password", "name": "lkm-secrets", "key": "RABBITMQ_DEFAULT_PASS"},
     ]
-    scalers = resources(docs, "ScaledObject")
+    scalers = {name: item for name, item in resources(docs, "ScaledObject").items()
+               if item["metadata"].get("labels", {}).get("app.kubernetes.io/component") == "worker"}
     assert set(scalers) == set(expected)
     for name, queues in expected.items():
         spec = scalers[name]["spec"]
@@ -66,6 +68,44 @@ def test_only_rabbitmq_scales_queue_consumers(overlays):
             assert trigger["metadata"]["host"] == "amqp://rabbitmq.lkm.svc.cluster.local:5672/"
             assert trigger["metadata"]["mode"] == "QueueLength"
             assert trigger["authenticationRef"]["name"] == "rabbitmq-auth"
+
+
+def test_hpa_and_keda_limit_downscale_during_worker_drain(overlays):
+    for docs in overlays.values():
+        drain = int(resources(docs, "ConfigMap")["lkm-config"]["data"][
+            "LKM_WORKER_SHUTDOWN_TIMEOUT_S"
+        ])
+        policies = [r["spec"]["behavior"] for r in docs
+                    if r["kind"] == "HorizontalPodAutoscaler"]
+        for scaler in resources(docs, "ScaledObject").values():
+            advanced = scaler["spec"]["advanced"]
+            assert advanced["restoreToOriginalReplicaCount"] is False
+            policies.append(advanced["horizontalPodAutoscalerConfig"]["behavior"])
+        assert policies
+        for behavior in policies:
+            down = behavior["scaleDown"]
+            assert down["stabilizationWindowSeconds"] >= drain
+            cap, = down["policies"]
+            assert cap["type"] == "Pods" and cap["value"] == 1
+            assert cap["periodSeconds"] >= 60
+            assert behavior["scaleUp"]["stabilizationWindowSeconds"] == 0
+
+
+def test_web_rps_uses_one_keda_controller_and_private_per_pod_metrics(overlays):
+    for overlay in ("rabbitmq", "rabbitmq-tls"):
+        docs = overlays[overlay]
+        assert not resources(docs, "HorizontalPodAutoscaler")
+        assert resources(docs, "Deployment")["prometheus"]["spec"]["replicas"] == 1
+        for name in ("backend", "auth"):
+            scaler = resources(docs, "ScaledObject")[name]
+            assert scaler["spec"]["advanced"]["horizontalPodAutoscalerConfig"]["name"] == name
+            triggers = {t["type"]: t for t in scaler["spec"]["triggers"]}
+            assert set(triggers) == {"cpu", "prometheus"}
+            assert triggers["prometheus"]["metadata"]["ignoreNullValues"] == "false"
+            assert "or vector(0)" not in triggers["prometheus"]["metadata"]["query"]
+            service = resources(docs, "Service")[name + "-headless"]["spec"]
+            assert service["clusterIP"] == "None"
+            assert service["ports"][0]["port"] == 9100
 
 
 def test_rabbitmq_cluster_has_network_storage_and_supported_credentials(overlays):
@@ -100,9 +140,13 @@ def test_worker_replica_isolation_and_drain(overlays):
         spread, = pod["topologySpreadConstraints"]
         assert spread["topologyKey"] == "kubernetes.io/hostname"
         assert spread["labelSelector"] == spec["selector"]
-        assert pod["terminationGracePeriodSeconds"] == 30
+        config = resources(docs, "ConfigMap")["lkm-config"]["data"]
+        assert pod["terminationGracePeriodSeconds"] >= (
+            int(config["LKM_WORKER_SHUTDOWN_TIMEOUT_S"]) + 30
+        )
         container, = pod["containers"]
-        assert container["lifecycle"]["preStop"]["exec"]["command"][-1] == "sleep 10"
+        # Queue consumers need TERM immediately; they have no Service to drain.
+        assert "preStop" not in container.get("lifecycle", {})
 
 
 def test_migration_and_runtime_modes(overlays):
@@ -322,6 +366,9 @@ class Cluster:
         self.events = []
         self.jobs = {}
         self.workloads = {}
+        self.applied = {}
+        self.hpas = {}
+        self.scaled = {}
         self.lock = None
         self.job_records = {}
         self.serial = 0
@@ -329,6 +376,23 @@ class Cluster:
 
     def ready_workload(self, item):
         resource = copy.deepcopy(item)
+        ref = f'{resource["kind"].lower()}/{resource["metadata"]["name"]}'
+        previous = self.workloads.get(ref, {})
+        if "replicas" not in resource["spec"]:
+            original = json.loads(previous.get("metadata", {}).get(
+                "annotations", {}
+            ).get(LAST_APPLIED, "{}"))
+            # Client apply resets an owned field to its API default if removed;
+            # only a migrated baseline can retain the autoscaler's live count.
+            resource["spec"]["replicas"] = (
+                1 if "replicas" in original.get("spec", {})
+                else previous.get("spec", {}).get("replicas", 1)
+            )
+        old_meta = previous.get("metadata", {})
+        resource["metadata"]["uid"] = old_meta.get("uid", "uid:" + ref)
+        resource["metadata"]["resourceVersion"] = str(
+            int(old_meta.get("resourceVersion", "0")) + 1
+        )
         resource["metadata"]["generation"] = 1
         replicas = resource["spec"].get("replicas", 1)
         resource["status"] = {
@@ -336,7 +400,6 @@ class Cluster:
             "updatedReplicas": replicas, "readyReplicas": replicas,
             "availableReplicas": replicas,
         }
-        ref = f'{resource["kind"].lower()}/{resource["metadata"]["name"]}'
         self.workloads[ref] = resource
 
     def __call__(self, *args, data=None):
@@ -345,8 +408,12 @@ class Cluster:
             for item in data["items"]:
                 kind, name = item["kind"], item["metadata"]["name"]
                 self.events.append(f"{kind}/{name}")
+                self.applied[f"{kind}/{name}"] = copy.deepcopy(item)
                 if kind in {"Deployment", "StatefulSet"}:
                     self.ready_workload(item)
+                    self.workloads[f"{kind.lower()}/{name}"]["metadata"].setdefault(
+                        "annotations", {}
+                    )[LAST_APPLIED] = json.dumps(item)
                 elif kind == "RedisFailover":
                     for role, workload, prefix in (
                         ("redis", "StatefulSet", "rfr"), ("sentinel", "Deployment", "rfs"),
@@ -372,6 +439,22 @@ class Cluster:
                         "type": "Ready", "status": "True", "observedGeneration": 1,
                     }]}
                     self.workloads[f"certificate/{name}"] = resource
+                elif kind == "HorizontalPodAutoscaler":
+                    self.hpas[name] = copy.deepcopy(item)
+                elif kind == "ScaledObject":
+                    current = copy.deepcopy(item)
+                    current["metadata"]["uid"] = "scaled:" + name
+                    self.scaled[name] = current
+                    hpa_name = item["spec"].get("advanced", {}).get(
+                        "horizontalPodAutoscalerConfig", {}
+                    ).get("name", "keda-hpa-" + name)
+                    self.hpas[hpa_name] = {
+                        "metadata": {"name": hpa_name, "ownerReferences": [{
+                            "kind": "ScaledObject", "name": name,
+                            "uid": current["metadata"]["uid"], "controller": True,
+                        }]},
+                        "spec": {"scaleTargetRef": item["spec"]["scaleTargetRef"]},
+                    }
                 if kind == "Job":
                     assert name == "minio-init"
                     self.jobs[name] = "Complete"
@@ -391,6 +474,22 @@ class Cluster:
             self.job_records[name] = copy.deepcopy(data)
             self.job_records[name]["metadata"]["uid"] = f"job-{self.serial}"
             return json.dumps(self.job_records[name])
+        elif action == "patch" and target.startswith("deployment/"):
+            operations = json.loads(args[args.index("-p") + 1])
+            current = self.workloads[target]
+            for op in operations:
+                if op["op"] == "test":
+                    assert current["metadata"][op["path"].rsplit("/", 1)[1]] == op["value"]
+            for op in operations:
+                if op["op"] == "replace":
+                    assert op["path"] == (
+                        "/metadata/annotations/" + LAST_APPLIED.replace("/", "~1")
+                    )
+                    current["metadata"]["annotations"][LAST_APPLIED] = op["value"]
+            current["metadata"]["resourceVersion"] = str(
+                int(current["metadata"]["resourceVersion"]) + 1
+            )
+            self.events.append("handoff/" + target)
         elif action == "patch" and target == "configmap/lkm-release-lock":
             payload = json.loads(args[args.index("-p") + 1])
             assert payload["metadata"]["uid"] == self.lock["metadata"]["uid"]
@@ -399,6 +498,20 @@ class Cluster:
             self.lock["metadata"]["resourceVersion"] = str(int(self.lock["metadata"]["resourceVersion"]) + 1)
             self.events.append("phase/" + payload["data"]["phase"])
         elif action == "get":
+            if target == "hpa":
+                return json.dumps({"items": list(self.hpas.values())})
+            if target == "scaledobjects.keda.sh":
+                return json.dumps({"items": list(self.scaled.values())})
+            if target == "--raw":
+                return json.dumps({"status": "success", "data": {
+                    "resultType": "vector", "result": [{"value": [1, "1"]}],
+                }})
+            if target in {"endpoints/backend-headless", "endpoints/auth-headless"}:
+                name = target.split("/")[1].removesuffix("-headless")
+                count = self.workloads["deployment/" + name]["spec"]["replicas"]
+                return json.dumps({"subsets": [{"ports": [{"port": 9100}],
+                    "addresses": [{"ip": f"10.10.0.{i + 1}"} for i in range(count)],
+                }]})
             if target == "configmap/lkm-release-lock":
                 return json.dumps(self.lock) if self.lock else ""
             if target in self.workloads:
@@ -549,7 +662,7 @@ def test_fresh_jobs_gate_every_app_rollout(release, overlays):
             assert events.index(f"Deployment/{name}") > ready
     assert events.index("ScaledObject/worker-send") > ready
     assert events.index("TriggerAuthentication/rabbitmq-auth") < events.index("ScaledObject/worker-send")
-    assert events.index("HorizontalPodAutoscaler/backend") > ready
+    assert events.index("ScaledObject/backend") > ready
 
 
 def test_kind_retires_legacy_controller_before_selector_service(release, overlays):
@@ -560,6 +673,80 @@ def test_kind_retires_legacy_controller_before_selector_service(release, overlay
         "delete deployment --selector=app.kubernetes.io/name=redis-master-controller,"
     ))
     assert retired < cluster.events.index("Service/redis")
+
+
+def test_repeat_release_retains_hpa_and_keda_scale_without_writing_replicas(release, overlays):
+    docs = json.loads(json.dumps(overlays["rabbitmq"]).replace(":latest", ":v1.2.3"))
+    original = copy.deepcopy(docs)
+    cluster = Cluster()
+    live_scales = {"backend": 8, "auth": 5, "worker-send": 7}
+    deployments = resources(docs, "Deployment")
+    for name, count in {**live_scales, "worker-outbox": 5}.items():
+        initial = deployments[name]
+        current = copy.deepcopy(initial)
+        current["spec"]["replicas"] = count
+        cluster.ready_workload(current)
+        cluster.workloads[f"deployment/{name}"]["metadata"].setdefault(
+            "annotations", {}
+        )[LAST_APPLIED] = json.dumps(initial)
+    with patch.object(release, "kubectl", cluster):
+        release.deploy(docs, overlay="rabbitmq")
+    for name, count in live_scales.items():
+        assert cluster.workloads[f"deployment/{name}"]["spec"]["replicas"] == count
+        assert "replicas" not in cluster.applied[f"Deployment/{name}"]["spec"]
+        handoff = cluster.events.index("handoff/deployment/" + name)
+        assert cluster.events.index("Complete/migrate-biz") < handoff
+        assert handoff < cluster.events.index("Deployment/" + name)
+    assert cluster.workloads["deployment/worker-outbox"]["spec"]["replicas"] == 2
+    assert cluster.applied["Deployment/worker-notify"]["spec"]["replicas"] == 2
+    assert docs == original
+
+
+def test_replica_handoff_conflict_stops_before_application_apply(release, overlays):
+    docs = json.loads(json.dumps(overlays["rabbitmq"]).replace(":latest", ":v1.2.3"))
+    cluster = Cluster()
+    original = resources(docs, "Deployment")["backend"]
+    current = copy.deepcopy(original)
+    current["spec"]["replicas"] = 8
+    cluster.ready_workload(current)
+    cluster.workloads["deployment/backend"]["metadata"].setdefault(
+        "annotations", {}
+    )[LAST_APPLIED] = json.dumps(original)
+
+    def conflict(*args, **kwargs):
+        if args[:2] == ("patch", "deployment/backend"):
+            raise subprocess.CalledProcessError(1, "conditional replica handoff")
+        return cluster(*args, **kwargs)
+
+    with patch.object(release, "kubectl", conflict):
+        with pytest.raises(subprocess.CalledProcessError):
+            release.deploy(docs, overlay="rabbitmq")
+    assert "Complete/migrate-biz" in cluster.events
+    assert "Deployment/backend" not in cluster.events
+    assert cluster.workloads["deployment/backend"]["spec"]["replicas"] == 8
+    assert cluster.lock is None
+
+
+def test_release_rolls_fixed_name_config_consumers_with_the_same_image(release, overlays):
+    from deploy.k8s import readiness
+
+    docs = json.loads(json.dumps(overlays["rabbitmq"]).replace(":latest", ":v1.2.3"))
+    before, after = Cluster(), Cluster()
+    with patch.object(release, "kubectl", before):
+        release.deploy(docs, overlay="rabbitmq")
+    config = resources(docs, "ConfigMap")["lkm-config"]["data"]
+    config["LKM_WORKER_SHUTDOWN_TIMEOUT_S"] = "90"
+    with patch.object(release, "kubectl", after):
+        release.deploy(docs, overlay="rabbitmq")
+    for name in ("backend", "auth", "worker"):
+        old = before.workloads[f"deployment/{name}"]["spec"]["template"]
+        new = after.workloads[f"deployment/{name}"]["spec"]["template"]
+        assert old["spec"]["containers"][0]["image"] == (
+            new["spec"]["containers"][0]["image"]
+        )
+        assert old["metadata"]["annotations"][readiness.CONFIGURATION] != (
+            new["metadata"]["annotations"][readiness.CONFIGURATION]
+        )
 
 
 def test_minio_init_is_recreated_only_after_previous_job_finished(release, overlays):

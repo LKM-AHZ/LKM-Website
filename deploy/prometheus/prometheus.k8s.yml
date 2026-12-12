@@ -1,4 +1,4 @@
-# Kubernetes 抓取配置：backend 多副本时按 headless Service 的 Pod IP 逐个抓取。
+# Kubernetes 抓取配置：backend/auth 按 headless Service 的 Pod IP 抓内部 9100 端口。
 # compose 仍使用 prometheus.yml 的静态 backend:8000。
 global:
   scrape_interval: 15s
@@ -28,4 +28,10 @@ scrape_configs:
     dns_sd_configs:
       - names: ["backend-headless.lkm.svc.cluster.local"]
         type: A
-        port: 8000
+        port: 9100
+  - job_name: lkm-auth
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["auth-headless.lkm.svc.cluster.local"]
+        type: A
+        port: 9100

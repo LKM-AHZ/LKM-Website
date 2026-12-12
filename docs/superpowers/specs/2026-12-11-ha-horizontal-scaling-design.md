@@ -133,6 +133,8 @@
 - `topologySpreadConstraints` 按节点打散；PDB；`terminationGracePeriodSeconds: 30`，
   `preStop` sleep 10s，让 Service 先摘流量。
 - HPA：backend 3→10、auth 2→6，按 CPU + RPS 扩；worker 按消费 lag 扩。
+  实现阶段在 RabbitMQ HA 入口使用 KEDA 为 backend/auth 生成同名 HPA，组合 CPU 与
+  Prometheus RPS 触发器；基础 kind/prod 保留 CPU HPA。旧 HPA 必须显式交接，不能并存。
 - 迁移移出 lifespan：
   - 新增 `migrate-biz` Job（业务链）与 `migrate-auth` Job（auth 链），在 rollout 前执行；
   - k8s 设置 `LKM_USE_ALEMBIC=true`，并新增「启动时不迁移、只校验 schema」模式；
@@ -151,6 +153,9 @@
   compose 的 auth 镜像与 k8s 清单必须一致（当前 k8s 清单误用 service 镜像，本方案修复）。
 - 禁止回滚已前进的 schema：回滚只回代码，数据库保持向前兼容；破坏性迁移必须拆成两次发布。
 - 现有 CI 只跑契约测试、镜像靠手工；本方案需要补一条镜像构建/推送/固定 tag 的发布流水线。
+  实现阶段已写入根仓库手动发布工作流：固定根与两个 gitlink，经过源码/契约门禁后构建
+  独立 service/auth 镜像，以 digest 发布清单调用统一发布器。service 原先直接更新镜像
+  的旁路已移除。以上代码尚未执行检查、构建或集群验证。
 
 ### 4.3 数据与存储
 

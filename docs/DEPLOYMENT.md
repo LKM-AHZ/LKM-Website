@@ -67,6 +67,17 @@
 > points 拆三个订阅(reward/stats/tasks)消费同一 `biz/points.apply` topic 实现扇出与故障隔离;
 > `worker-notification`(M6.8)以第四个订阅消费同一 topic 生成站内信,同样独立记账、互不阻塞。
 
+worker 的统一入口处理 TERM/INT，停止领取新任务后等待当前消息处理和确认，再释放连接及
+outbox leader 租约。默认排空预算 `LKM_WORKER_SHUTDOWN_TIMEOUT_S=120` 秒；Compose 的
+`LKM_WORKER_STOP_GRACE_PERIOD` 默认 `150s`，Kubernetes worker 宽限期同为 150 秒。
+调整排空预算时需同步调整容器宽限期，至少另留 30 秒供事务及连接清理；避免用更短的
+`docker compose stop --timeout` 截断该流程。超时未确认的消息仍可能重投，业务处理保持幂等。
+本轮实现尚未运行检查或退出演练。
+
+Kubernetes 发布入口会将已有 HPA/KEDA 目标的副本数留给扩缩控制器，避免每次发布恢复
+清单初始副本数。旧 apply 记录的字段交接受 UID/资源版本保护；HPA/KEDA 的缩容稳定窗口
+为 300 秒，每分钟最多缩 1 个 Pod。实现及操作边界见 [Kubernetes 扩缩配置](../deploy/k8s/README.md#扩缩配置)，本轮改动尚未验证。
+
 > **Pulsar 的数据语义**：Compose 的 `deploy/pulsar/entrypoint.sh` 每次启动清空数据目录，
 > broker 就绪后重建租户与 `biz/auth/system` namespace，healthcheck 同时检查初始化标记。
 > 已发布但尚未消费的消息在重启时丢失；未发布事件仍由 PG outbox 重试。
@@ -694,7 +705,7 @@ schema 已变化时先确认旧镜像兼容；需要恢复数据时按下面的�
 ## 八、Kubernetes 部署（可选）
 
 入口见 [Kustomize 部署说明](../deploy/k8s/README.md)。生产先创建命名空间、导入 Secret
-和证书，在 prod overlay 固定发布镜像，再运行 `python3 deploy/k8s/release.py rabbitmq --apply`。
+和证书，在 prod overlay 固定发布镜像，再运行 `python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply`。
 脚本等待认证库、业务库依次迁移完成，再发布应用。直接将整套清单交给
 `kubectl apply` 会绕过这一顺序。迁移须兼容滚动期间仍在运行的旧版本。
 本地 kind 脚本封装了部署步骤。
@@ -942,20 +953,29 @@ uv run python -m scripts.online_ddl --apply set-not-null --table content_items -
 
 ### 后端 CI 生产部署
 
-`LKM-service/.github/workflows/ci.yml` 的 `deploy` 仅在 `master`/`main` 上手动触发，
-在 `production` environment 中构建推送 SHA 镜像，并更新集群内使用
-`lkm-service` 镜像的 backend、auth、worker 与 Prefect Deployment，逐个等待 rollout。
-集群清单先按本文件部署；CI 不重放父仓库 Kustomize 清单。Prefect worker 在滚动更新后自动更新 cron 和 flow deployments。
+生产发布入口现为根仓库 `.github/workflows/release.yml` 的手动 `Platform release`，
+限 `master/main`，支持 `rabbitmq` 和 `rabbitmq-tls`。先完成根仓库契约和固定子模块版本的
+源码/schema 测试门禁，再进入 `production` environment，分别构建 service/auth 独立镜像。
+发布清单记录根提交、两个 gitlink、overlay 和两个 image digest；集群变更统一调用根仓库
+`release.py`，依次经过初始化、auth/biz 迁移、副本交接、应用滚动和 RPS 数据门禁。
+service 的 CI 只检查和构建，不再直接推镜像上线。
 
-在 **LKM-service** GitHub 仓库设置 `REGISTRY_IMAGE` 变量（如
-`ghcr.io/lkm-ahz/lkm-service`）、可选 `REGISTRY_HOST` / `REGISTRY_USER` /
-`KUBE_NAMESPACE` 变量；非 GHCR 仓库还需在 `production` environment 设置
-`REGISTRY_TOKEN` secret（GHCR 默认使用 `GITHUB_TOKEN`）。
-并在 `production` environment 设置 `KUBE_CONFIG_B64` secret：内容为专用 kubeconfig
-文件的 base64 单行编码。该身份至少需在目标 namespace 读取、patch Deployment 并读取
-rollout 状态；生产镜像为私有仓库时，集群还需预先配置 imagePullSecret。
-任一目标不存在或 rollout 失败时 job 失败，不能将镜像推送成功误认作部署成功。
-需要人工复核时，在 GitHub 的 `production` environment 配置 required reviewers。
+在根仓库的 `production` environment 配置：
+
+- 变量 `REGISTRY_SERVICE_IMAGE`、`REGISTRY_AUTH_IMAGE`：两个不同的镜像仓路径；
+  可选 `REGISTRY_HOST`、`REGISTRY_USER`，非 GHCR 设置 `REGISTRY_TOKEN` secret。
+- 变量 `KUBECTL_VERSION`：与目标集群兼容的完整版本，如 `vX.Y.Z`；变量 `KUBE_CONTEXT`
+  指定 kubeconfig 内的目标 context。命名空间固定 `lkm`。
+- secret `KUBE_CONFIG_B64`：专用 kubeconfig 的单行 base64；身份需具有所选清单资源的
+  读取/创建/更新权限、条件 Job/ConfigMap 删除权限、HPA/ScaledObject 与 Endpoints 读取权限，
+  以及 metrics API、Prometheus Service proxy 的只读权限。私有镜像需预设 imagePullSecret。
+- 私有子模块需要可读取相应仓库的 `SUBMODULES_TOKEN`；GitHub environment 可设置审批人。
+
+工作流归档不含 Secret 的 `release-bundle.json`。手工发布、预览与失败重试同样使用该文件，
+并检出对应根提交及其固定子模块。源码不匹配或构建上下文有未提交修改时拒绝发布。
+清单文件放在 checkout 外；它用于追溯与同版本重发，数据库仍遵循向前兼容和 expand/contract。
+操作细节见 [双镜像发布](../deploy/k8s/README.md#双镜像发布清单与-ci)。
+本轮仅写入工作流和实现，尚未运行检查、构建、发布或集群验证。
 
 ## 数据持久化
 
