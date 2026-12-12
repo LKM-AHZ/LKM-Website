@@ -50,7 +50,7 @@ jobs:
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Check out the exact application gitlinks
         run: git submodule update --init LKM-service LKM-auth LKM-bot
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - name: Install pinned source dependencies
@@ -100,7 +100,7 @@ jobs:
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Check out the exact bot gitlink
         run: git submodule update --init LKM-bot
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - name: Install pinned bot dependencies
@@ -150,7 +150,7 @@ jobs:
           printf 'bot=%s\n' "$(git -C LKM-bot rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Install the pinned cluster client
         run: bash deploy/k8s/ci/install-kubectl.sh
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to the image registry
         env:
@@ -219,7 +219,7 @@ jobs:
             "$OVERLAY" --bundle "$RUNNER_TEMP/release-bundle.json" --apply
       - name: Archive the non-secret release identity
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle-${{ github.sha }}-${{ inputs.overlay }}
           path: ${{ runner.temp }}/release-bundle.json
