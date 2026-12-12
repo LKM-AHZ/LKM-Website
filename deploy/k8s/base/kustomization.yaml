@@ -49,7 +49,7 @@ resources:
   - app/workers.yaml
   - app/scaling.yaml
   - app/migrate-jobs.yaml
-  # bot 面板（可选组件：replicas 0 默认不部署，见清单顶部说明）
+  # Bot shared-state deployment; kind explicitly disables its two replicas.
   - app/lkmbot.yaml
   # 网关
   - gateway/apisix.yaml
@@ -64,6 +64,7 @@ configMapGenerator:
       - ../postgres/patroni.yaml
       - ../postgres/start.py
       - ../postgres/post_bootstrap.sh
+      - 04-bot-db.sh=../../initdb/04-bot-db.sh
       - ../postgres/backup.sh
       - ../postgres/backup_state.py
       - ../postgres/backup_server.py
@@ -74,6 +75,7 @@ configMapGenerator:
       - ../../initdb/01-auth-db.sh
       - ../../initdb/02-timescaledb.sh
       - ../../initdb/03-tinode-role.sh
+      - ../../initdb/04-bot-db.sh
   # Tinode 配置模板 + 渲染入口 —— 与 compose 挂的是同一批文件（单一模板展开点）。
   - name: tinode-config
     files:

@@ -49,7 +49,7 @@ jobs:
         with:
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Check out the exact application gitlinks
-        run: git submodule update --init LKM-service LKM-auth
+        run: git submodule update --init LKM-service LKM-auth LKM-bot
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: true
@@ -73,8 +73,49 @@ jobs:
           uv run pytest -q
           uv run --with 'testcontainers[postgres,redis]==4.15.0' pytest -m integration -q
 
+  bot-source-gates:
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lkm_bot
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd 'pg_isready -U postgres'
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    env:
+      LKM_BOT_TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/lkm_bot
+      LKM_BOT_TEST_REDIS_URL: redis://localhost:6379/15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Check out the exact bot gitlink
+        run: git submodule update --init LKM-bot
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+      - name: Install pinned bot dependencies
+        working-directory: LKM-bot
+        run: uv sync --frozen
+      - name: Bot source and shared-state gates
+        working-directory: LKM-bot
+        run: |
+          set -euo pipefail
+          uv run --frozen ruff check .
+          uv run --frozen ty check .
+          uv run --frozen pytest -q
+
   release:
-    needs: [contracts, source-gates]
+    needs: [contracts, source-gates, bot-source-gates]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment: production
@@ -84,6 +125,7 @@ jobs:
     env:
       SERVICE_IMAGE: ${{ vars.REGISTRY_SERVICE_IMAGE }}
       AUTH_IMAGE: ${{ vars.REGISTRY_AUTH_IMAGE }}
+      BOT_IMAGE: ${{ vars.REGISTRY_BOT_IMAGE }}
       KUBECTL_VERSION: ${{ vars.KUBECTL_VERSION }}
       OVERLAY: ${{ inputs.overlay }}
     steps:
@@ -91,17 +133,21 @@ jobs:
         with:
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Check out the exact application gitlinks
-        run: git submodule update --init LKM-service LKM-auth
+        run: git submodule update --init LKM-service LKM-auth LKM-bot
       - name: Resolve pinned sources and require release configuration
         id: source
         run: |
           set -euo pipefail
           : "${SERVICE_IMAGE:?Set REGISTRY_SERVICE_IMAGE}"
           : "${AUTH_IMAGE:?Set REGISTRY_AUTH_IMAGE}"
+          : "${BOT_IMAGE:?Set REGISTRY_BOT_IMAGE}"
           : "${KUBECTL_VERSION:?Set KUBECTL_VERSION to match the target cluster}"
           test "$SERVICE_IMAGE" != "$AUTH_IMAGE"
+          test "$BOT_IMAGE" != "$SERVICE_IMAGE"
+          test "$BOT_IMAGE" != "$AUTH_IMAGE"
           printf 'service=%s\n' "$(git -C LKM-service rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           printf 'auth=%s\n' "$(git -C LKM-auth rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf 'bot=%s\n' "$(git -C LKM-bot rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Install the pinned cluster client
         run: bash deploy/k8s/ci/install-kubectl.sh
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -134,14 +180,26 @@ jobs:
           labels: org.opencontainers.image.revision=${{ steps.source.outputs.auth }}
           cache-from: type=gha,scope=lkm-auth
           cache-to: type=gha,mode=max,scope=lkm-auth
-      - name: Create the immutable two-image release bundle
+      - name: Build and publish the bot image
+        id: bot
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: LKM-bot
+          push: true
+          tags: ${{ env.BOT_IMAGE }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ steps.source.outputs.bot }}
+          cache-from: type=gha,scope=lkm-bot
+          cache-to: type=gha,mode=max,scope=lkm-bot
+      - name: Create the immutable three-image release bundle
         env:
           SERVICE_DIGEST: ${{ steps.service.outputs.digest }}
           AUTH_DIGEST: ${{ steps.auth.outputs.digest }}
+          BOT_DIGEST: ${{ steps.bot.outputs.digest }}
         run: |
           python3 deploy/k8s/release_bundle.py --overlay "$OVERLAY" \
             --service-image "$SERVICE_IMAGE@$SERVICE_DIGEST" \
             --auth-image "$AUTH_IMAGE@$AUTH_DIGEST" \
+            --bot-image "$BOT_IMAGE@$BOT_DIGEST" \
             --output "$RUNNER_TEMP/release-bundle.json"
       - name: Configure the pinned cluster context
         env:
@@ -155,7 +213,7 @@ jobs:
           printf '%s' "$KUBE_CONFIG_B64" | base64 --decode > "$RUNNER_TEMP/kubeconfig"
           printf 'KUBECONFIG=%s\n' "$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
           printf 'LKM_KUBE_CONTEXT=%s\n' "$RELEASE_CONTEXT" >> "$GITHUB_ENV"
-      - name: Release through initialization and both migration gates
+      - name: Release through initialization and all migration gates
         run: |
           uv run --no-project --with 'PyYAML==6.0.2' python deploy/k8s/release.py \
             "$OVERLAY" --bundle "$RUNNER_TEMP/release-bundle.json" --apply

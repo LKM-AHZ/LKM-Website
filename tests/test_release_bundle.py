@@ -68,3 +68,20 @@ def test_source_refuses_checkout_drift_and_dirty_build_context(tmp_path, monkeyp
     monkeypatch.setattr(bundles, "git", git)
     with pytest.raises(ValueError, match="uncommitted"):
         bundles.source(tmp_path)
+
+
+def test_bot_release_pins_its_migration_and_runtime_as_one_source():
+    current = bundle()
+    current.update(schema_version=2, bot_commit="f" * 40)
+    current["images"]["bot"] = "registry/bot@sha256:" + "1" * 64
+    docs = []
+    for name, image in (("migrate-auth", "lkm-auth:latest"), ("migrate-biz", "lkm-service:latest"), ("migrate-bot", "lkm-bot:latest")):
+        docs.append({"kind": "Job", "metadata": {"name": name}, "spec": {"template": {"spec": {"containers": [{"image": image}]}}}})
+    runtime = copy.deepcopy(docs[-1])
+    runtime.update(kind="Deployment", metadata={"name": "lkmbot"})
+    docs.append(runtime)
+    with pytest.raises(ValueError, match="version 2"):
+        bundles.pin_images(copy.deepcopy(docs), bundle())
+    bundles.pin_images(docs, current)
+    assert docs[-1]["spec"]["template"]["spec"]["containers"][0]["image"] == current["images"]["bot"]
+    assert docs[-2]["spec"]["template"]["spec"]["containers"][0]["image"] == current["images"]["bot"]

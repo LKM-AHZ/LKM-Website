@@ -10,6 +10,19 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-ha-horizontal-scaling-design.md` §4.6
 
+## Implementation status — 2026-12-12
+
+任务 1–9 的主体实现已写入 Bot 子模块和根部署链路：PG 工厂与 Alembic 链、方言 SQL、
+知识库/文档/按钮/卡片共享存储、只读 SQLite 搬迁、Redis 票据/限流/可恢复会话/响应路由、
+账号选主与 PG 辅助锁、Cron 时间槽去重、Life 后台选主、双副本/PDB/RWX、三镜像发布及
+migrate-bot 屏障。新增风险用例已编写；仅解析更新了 uv.lock，没有安装依赖。
+
+**检查、测试、构建、清单渲染、真实迁移、部署和演练均未执行。** 任务 10 未完成；
+不能将主体代码落地等同于 SLA 验收。原步骤中“运行失败/运行通过/演练”的复选框继续保留。
+插件会话需显式恢复回调和 JSON 状态；未适配的长连接插件拒绝在 HA 中加载。外部平台
+发送与确认存在结果未知窗口，不宣称 exactly-once 或无损接管。接口、切换步骤与验收项见
+[Bot 高可用交付与切换](../../BOT_HA.md)。
+
 ## Global Constraints
 
 - 本仓约定：**不自动 git commit**；任务结束报告测试输出。
@@ -43,7 +56,7 @@
 
 - [ ] **Step 1: 写测试**：默认 URL 是 SQLite；显式 PG URL 时引擎 dialect 为 postgresql；初始化幂等。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现 URL 解析与初始化锁**
+- [x] **Step 3: 实现 URL 解析与初始化锁**
 - [ ] **Step 4: 运行通过（SQLite 全量回归 + 可选 PG 集成）**
 
 ### Task 2: 方言相关 SQL 收口
@@ -60,7 +73,7 @@
 
 - [ ] **Step 1: 写 parity 测试**：同一组读写（UmoAlias/UmoSender/会话搜索）在 SQLite 与 PG 结果一致。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 改查询并保留 SQLite 分支**
+- [x] **Step 3: 改查询并保留 SQLite 分支**
 - [ ] **Step 4: 运行通过**
 
 ### Task 3: 辅助 SQLite 存储迁移
@@ -76,7 +89,7 @@
 
 - [ ] **Step 1: 写测试**：同一 bot 账号在两个实例下读到同一知识库/按钮状态。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 迁移到共享 DB**
+- [x] **Step 3: 迁移到共享 DB**
 - [ ] **Step 4: 运行通过**
 
 ### Task 4: SQLite → PostgreSQL 数据搬迁
@@ -91,7 +104,7 @@
 
 - [ ] **Step 1: 写映射/计数测试**（fixture SQLite）
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现脚本**
+- [x] **Step 3: 实现脚本**
 - [ ] **Step 4: dry-run 对账通过**
 
 ### Task 5: SSO jti 与限流落 Redis
@@ -109,7 +122,7 @@
 
 - [ ] **Step 1: 写测试**：同一 jti 第二次返回 False；并发消费只有一个成功。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现 Redis 版并保留 Redis 不可用时 fail-closed**
+- [x] **Step 3: 实现 Redis 版并保留 Redis 不可用时 fail-closed**
 - [ ] **Step 4: 运行通过**
 
 ### Task 6: 会话与面板状态共享
@@ -127,7 +140,7 @@
 
 - [ ] **Step 1: 写测试**：两个实例共享同一会话；断线后另一个实例能继续响应。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现 Redis 存储**
+- [x] **Step 3: 实现 Redis 存储**
 - [ ] **Step 4: 运行通过**
 
 ### Task 7: 平台适配器选主
@@ -147,7 +160,7 @@
 
 - [ ] **Step 1: 写测试**：两个 fake adapter 只有一个开始轮询；leader 释放后第二个接管。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现并接入适配器启动**
+- [x] **Step 3: 实现并接入适配器启动**
 - [ ] **Step 4: 运行通过**
 
 ### Task 8: Cron 单 leader 与执行账本
@@ -162,7 +175,7 @@
 
 - [ ] **Step 1: 写测试**：两个 manager 只有一个执行；同一 schedule 不重复。
 - [ ] **Step 2: 运行失败**
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 - [ ] **Step 4: 运行通过**
 
 ### Task 9: 多副本部署与配置统一
@@ -178,7 +191,7 @@
 - 插件/配置目录改 RWX 或镜像内只读；`data/temp` 改 RWX/S3；
 - 探针保持 tcpSocket。
 
-- [ ] **Step 1: 改清单**
+- [x] **Step 1: 改清单**
 - [ ] **Step 2: 渲染验证**
 - [ ] **Step 3: 演练**：kill 一个 bot Pod，面板 HTTP 不中断；平台适配器在秒级内接管。
 

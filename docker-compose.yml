@@ -115,6 +115,7 @@ services:
 
   # ── LKM Bot 社区机器人面板 ──
   lkmbot:
+    stop_grace_period: 90s
     profiles: ['bot']
     build:
       context: ./LKM-bot
@@ -127,6 +128,9 @@ services:
       TZ: Asia/Shanghai
       # 显式固定 data 路径（默认取 cwd，入口一改就漂移）
       BOT_ROOT: /LKMBot
+      LKM_BOT_DATABASE_URL: ${LKM_BOT_DATABASE_URL:-}
+      LKM_BOT_REDIS_URL: ${LKM_BOT_REDIS_URL:-}
+      LKM_BOT_DASHBOARD_JWT_SECRET: ${LKM_BOT_DASHBOARD_JWT_SECRET:-}
       # 必须 0.0.0.0：绑回环会让面板的「默认密码免校验」判定成立（见 auth_service.py），
       # 且网关打容器 IP 会连不上
       BOT_DASHBOARD_HOST: 0.0.0.0
@@ -408,6 +412,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-lkm}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?生产需设置 POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-lkm}
+      LKM_BOT_DB_PASSWORD: ${LKM_BOT_DB_PASSWORD:-}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       # 首启 initdb 补建独立 AUTH 库 lkm_auth(仅空数据卷首次执行)；只读挂载。

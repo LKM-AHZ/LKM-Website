@@ -955,14 +955,14 @@ uv run python -m scripts.online_ddl --apply set-not-null --table content_items -
 
 生产发布入口现为根仓库 `.github/workflows/release.yml` 的手动 `Platform release`，
 限 `master/main`，支持 `rabbitmq` 和 `rabbitmq-tls`。先完成根仓库契约和固定子模块版本的
-源码/schema 测试门禁，再进入 `production` environment，分别构建 service/auth 独立镜像。
-发布清单记录根提交、两个 gitlink、overlay 和两个 image digest；集群变更统一调用根仓库
-`release.py`，依次经过初始化、auth/biz 迁移、副本交接、应用滚动和 RPS 数据门禁。
+源码/schema 测试门禁，再进入 `production` environment，分别构建 service/auth/bot 独立镜像。
+发布清单记录根提交、三个 gitlink、overlay 和三个 image digest；集群变更统一调用根仓库
+`release.py`，依次经过初始化、auth/biz/bot 迁移、副本交接、应用滚动和 RPS 数据门禁。
 service 的 CI 只检查和构建，不再直接推镜像上线。
 
 在根仓库的 `production` environment 配置：
 
-- 变量 `REGISTRY_SERVICE_IMAGE`、`REGISTRY_AUTH_IMAGE`：两个不同的镜像仓路径；
+- 变量 `REGISTRY_SERVICE_IMAGE`、`REGISTRY_AUTH_IMAGE`、`REGISTRY_BOT_IMAGE`：三个不同的镜像仓路径；
   可选 `REGISTRY_HOST`、`REGISTRY_USER`，非 GHCR 设置 `REGISTRY_TOKEN` secret。
 - 变量 `KUBECTL_VERSION`：与目标集群兼容的完整版本，如 `vX.Y.Z`；变量 `KUBE_CONTEXT`
   指定 kubeconfig 内的目标 context。命名空间固定 `lkm`。
@@ -974,7 +974,8 @@ service 的 CI 只检查和构建，不再直接推镜像上线。
 工作流归档不含 Secret 的 `release-bundle.json`。手工发布、预览与失败重试同样使用该文件，
 并检出对应根提交及其固定子模块。源码不匹配或构建上下文有未提交修改时拒绝发布。
 清单文件放在 checkout 外；它用于追溯与同版本重发，数据库仍遵循向前兼容和 expand/contract。
-操作细节见 [双镜像发布](../deploy/k8s/README.md#双镜像发布清单与-ci)。
+Bot 另需独立数据库、共享会话密钥和 RWX 存储，详见 [Bot 高可用交付与切换](BOT_HA.md)。
+操作细节见 [应用镜像发布](../deploy/k8s/README.md#双镜像发布清单与-ci)。
 本轮仅写入工作流和实现，尚未运行检查、构建、发布或集群验证。
 
 ## 数据持久化

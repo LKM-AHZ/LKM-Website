@@ -16,6 +16,10 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = name)
 \gexec
 SQL
 
+if [ -n "${LKM_BOT_DB_PASSWORD:-}" ]; then
+    POSTGRES_USER=postgres bash /etc/patroni/04-bot-db.sh
+fi
+
 psql -X --set=ON_ERROR_STOP=1 --dbname=lkm \
     -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
 # Do not wait for S3 or stanza creation during database bootstrap. The backup

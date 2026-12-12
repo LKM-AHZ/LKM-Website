@@ -10,15 +10,16 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_root_release_requires_source_and_contract_gates_before_publication():
     workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
     release = workflow["jobs"]["release"]
-    assert set(release["needs"]) == {"contracts", "source-gates"}
+    assert set(release["needs"]) == {"contracts", "source-gates", "bot-source-gates"}
     assert release["environment"] == "production"
     assert workflow["concurrency"]["cancel-in-progress"] is False
     steps = release["steps"]
     builds = {step["id"]: step["with"] for step in steps
               if "docker/build-push-action@" in step.get("uses", "")}
-    assert set(builds) == {"service", "auth"}
+    assert set(builds) == {"service", "auth", "bot"}
     assert builds["service"]["context"] == "LKM-service"
     assert builds["auth"]["context"] == "LKM-auth"
+    assert builds["bot"]["context"] == "LKM-bot"
     commands = "\n".join(step.get("run", "") for step in steps)
     assert "$SERVICE_IMAGE@$SERVICE_DIGEST" in commands
     assert "$AUTH_IMAGE@$AUTH_DIGEST" in commands

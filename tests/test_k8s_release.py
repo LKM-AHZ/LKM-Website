@@ -94,7 +94,7 @@ def test_hpa_and_keda_limit_downscale_during_worker_drain(overlays):
 def test_web_rps_uses_one_keda_controller_and_private_per_pod_metrics(overlays):
     for overlay in ("rabbitmq", "rabbitmq-tls"):
         docs = overlays[overlay]
-        assert not resources(docs, "HorizontalPodAutoscaler")
+        assert set(resources(docs, "HorizontalPodAutoscaler")) == {"lkmbot"}
         assert resources(docs, "Deployment")["prometheus"]["spec"]["replicas"] == 1
         for name in ("backend", "auth"):
             scaler = resources(docs, "ScaledObject")[name]
@@ -524,6 +524,8 @@ class Cluster:
                     "RABBITMQ_DEFAULT_PASS": values["password"],
                     "LKM_RABBITMQ_URL": values["url"],
                     "LKM_LIVEKIT_API_KEY": "test-key",
+                    "LKM_BOT_DATABASE_URL": "postgresql+psycopg://lkm_bot:test@postgres/lkm_bot",
+                    "LKM_BOT_DASHBOARD_JWT_SECRET": "b" * 32,
                     "LKM_LIVEKIT_API_SECRET": "s" * 32,
                     "LIVEKIT_KEYS": "test-key: " + "s" * 32,
                 }
@@ -1026,3 +1028,39 @@ def test_job_and_runtime_must_use_same_image(release, overlays):
     job["spec"]["template"]["spec"]["containers"][0]["image"] = "lkm-service:wrong"
     with patch.object(release, "kubectl", Cluster()), pytest.raises(ValueError, match="backend"):
         release.deploy(docs, overlay="kind")
+
+
+def test_bot_ha_requires_shared_storage_keys_and_its_own_migration_gate(overlays, release):
+    for overlay in ("prod", "rabbitmq", "rabbitmq-tls"):
+        docs = overlays[overlay]
+        bot = resources(docs, "Deployment")["lkmbot"]
+        assert bot["spec"]["replicas"] == 2
+        assert bot["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"] == 0
+        pod = bot["spec"]["template"]["spec"]
+        assert pod["terminationGracePeriodSeconds"] == 90
+        assert pod["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+        assert resources(docs, "PersistentVolumeClaim")["lkmbot-shared-data"]["spec"]["accessModes"] == ["ReadWriteMany"]
+        env = {item["name"]: item for item in pod["containers"][0]["env"]}
+        assert env["LKM_BOT_HA"]["value"] == "true"
+        assert env["LKM_BOT_MIGRATE_ON_START"]["value"] == "false"
+        assert env["LKM_BOT_DASHBOARD_JWT_SECRET"]["valueFrom"]["secretKeyRef"]["key"] == "LKM_BOT_DASHBOARD_JWT_SECRET"
+        _, jobs, _ = release.split(docs)
+        assert "migrate-bot" in jobs
+        broken = [item for item in docs if not (item["kind"] == "Job" and item["metadata"]["name"] == "migrate-bot")]
+        with pytest.raises(ValueError, match="migrate-bot"):
+            release.split(broken)
+    assert resources(overlays["kind"], "Deployment")["lkmbot"]["spec"]["replicas"] == 0
+
+
+def test_bot_cutover_refuses_a_running_sqlite_consumer(release, monkeypatch):
+    current = {"spec": {"replicas": 1, "template": {"spec": {"containers": [{"env": []}]}}}}
+    monkeypatch.setattr(release, "read_resource", lambda kind, name: current)
+    monkeypatch.setattr(release, "read_secret", lambda name: {
+        "LKM_BOT_DATABASE_URL": "postgresql+psycopg://lkm_bot:test@postgres/lkm_bot",
+        "LKM_BOT_DASHBOARD_JWT_SECRET": "b" * 32,
+    })
+    desired = [{"kind": "Deployment", "metadata": {"name": "lkmbot"}, "spec": {"replicas": 2}}]
+    with pytest.raises(RuntimeError, match="SQLite"):
+        release.ensure_bot(desired)
+    current["spec"]["replicas"] = 0
+    release.ensure_bot(desired)

@@ -210,6 +210,9 @@ $(rabbitmq_credentials application)
   LKM_GRAFANA_ADMIN_PASSWORD: "$(get_dq_opt LKM_GRAFANA_ADMIN_PASSWORD change-me-grafana)"
   # bot 面板初始密码（可选组件）。**不 require**：未配就不出这个键，bot 的
   # secretKeyRef 是 optional=true → Pod 照常起，面板自生成随机密码打到日志。
+  LKM_BOT_DATABASE_URL: "$(get_dq LKM_BOT_DATABASE_URL)"
+  LKM_BOT_DB_PASSWORD: "$(get_dq LKM_BOT_DB_PASSWORD)"
+  LKM_BOT_DASHBOARD_JWT_SECRET: "$(get_dq LKM_BOT_DASHBOARD_JWT_SECRET)"
   LKM_BOT_DASHBOARD_PASSWORD: "$(get_dq LKM_BOT_DASHBOARD_PASSWORD)"
   # bot → backend 服务身份（媒体入库 / 读文件库）。**不 require**：未配就不出键，
   # backend 与 lkmbot 的 secretKeyRef 都是 optional → 内部文件面关闭、媒体回落本地。

@@ -15,7 +15,7 @@ import time
 import uuid
 from functools import cache
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import yaml
 
@@ -36,7 +36,7 @@ else:
 
 OVERLAYS = Path(__file__).resolve().parent / "overlays"
 KUBECTL = os.environ.get("KUBECTL", "kubectl")
-MIGRATIONS = ("migrate-auth", "migrate-biz")
+MIGRATIONS = ("migrate-auth", "migrate-biz", "migrate-bot")
 INIT_JOBS = ("minio-init",)
 LOCK = control.LOCK
 
@@ -89,8 +89,11 @@ def split(docs: list[dict]) -> tuple[list[dict], dict[str, dict], list[dict]]:
             apps.append(resource)
         else:
             infra.append(resource)
-    if set(jobs) != set(MIGRATIONS):
-        raise ValueError("清单必须包含 migrate-auth 和 migrate-biz")
+    required = {"migrate-auth", "migrate-biz"}
+    if any(item["kind"] == "Deployment" and item["metadata"]["name"] == "lkmbot" and item.get("spec", {}).get("replicas", 1) > 0 for item in apps):
+        required.add("migrate-bot")
+    if not required.issubset(jobs):
+        raise ValueError("清单缺少迁移 Job: " + ", ".join(sorted(required-set(jobs))))
     return infra, jobs, apps
 
 
@@ -109,6 +112,8 @@ def prepare_apps(apps: list[dict], jobs: dict[str, dict], *, local: bool) -> Non
         component = meta.get("labels", {}).get("app.kubernetes.io/component")
         if name == "auth":
             job = jobs["migrate-auth"]
+        elif name == "lkmbot" and "migrate-bot" in jobs:
+            job = jobs["migrate-bot"]
         elif name in {"backend", "prefect-worker"} or component == "worker":
             job = jobs["migrate-biz"]
         else:
@@ -278,6 +283,7 @@ def read_secret(name: str) -> dict[str, str]:
                 "username", "password", "default_user.conf",
                 "RABBITMQ_DEFAULT_USER", "RABBITMQ_DEFAULT_PASS", "LKM_RABBITMQ_URL",
                 "LKM_LIVEKIT_API_KEY", "LKM_LIVEKIT_API_SECRET", "LIVEKIT_KEYS",
+                "LKM_BOT_DATABASE_URL", "LKM_BOT_DASHBOARD_JWT_SECRET",
             }
         }
     except (binascii.Error, UnicodeError, ValueError, TypeError):
@@ -375,17 +381,35 @@ def ensure_livekit(infra: list[dict]) -> None:
         raise RuntimeError("LIVEKIT_KEYS 与 backend 的 LiveKit API 凭据不一致")
 
 
+def ensure_bot(apps: list[dict]) -> None:
+    if not any(item["kind"] == "Deployment" and item["metadata"]["name"] == "lkmbot" and item["spec"].get("replicas", 1) > 0 for item in apps):
+        return
+    current = read_resource("deployment", "lkmbot")
+    if current and current.get("spec", {}).get("replicas", 1) > 0:
+        containers = current.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+        environment = {item["name"]: item.get("value") for container in containers for item in container.get("env", [])}
+        if environment.get("LKM_BOT_HA", "").lower() not in {"1", "true"}:
+            raise RuntimeError("现有 Bot 仍在运行 SQLite 单写者；请先停止旧实例并按 docs/BOT_HA.md 完成数据搬迁")
+    secret = read_secret("lkm-secrets")
+    parsed = urlsplit(secret.get("LKM_BOT_DATABASE_URL", ""))
+    if parsed.scheme not in {"postgresql", "postgresql+psycopg"} or not parsed.hostname or not parsed.username or not parsed.path.strip("/"):
+        raise RuntimeError("Bot HA requires a PostgreSQL LKM_BOT_DATABASE_URL Secret")
+    if len(secret.get("LKM_BOT_DASHBOARD_JWT_SECRET", "")) < 32:
+        raise RuntimeError("Bot HA requires a shared dashboard JWT secret of at least 32 characters")
+
+
 def ensure_shared_volume(docs: list[dict]) -> None:
     for desired in docs:
-        if desired["kind"] != "PersistentVolumeClaim" or desired["metadata"]["name"] != "lkm-backend-data":
+        if desired["kind"] != "PersistentVolumeClaim" or desired["metadata"]["name"] not in {"lkm-backend-data", "lkmbot-shared-data"}:
             continue
-        current = read_resource("pvc", "lkm-backend-data")
+        name = desired["metadata"]["name"]
+        current = read_resource("pvc", name)
         if not current:
-            return
+            continue
         target, live = desired["spec"], current["spec"]
         for field in ("accessModes", "storageClassName"):
             if field in target and target[field] != live.get(field):
-                raise RuntimeError("backend 共享卷模式或存储类发生变化，请先迁移博客及文件数据")
+                raise RuntimeError(f"{name} 共享卷模式或存储类发生变化，请先迁移数据")
 
 
 def release_report() -> dict:
@@ -534,9 +558,9 @@ def deploy(
     app_targets = readiness.prepare(apps, configuration=docs)
     print(
         f"{overlay} 依赖 {len(infra)} 项就绪 → minio-init → "
-        f"migrate-auth → migrate-biz → 应用 {len(apps)} 项"
+        f"迁移 {', '.join(jobs)} → 应用 {len(apps)} 项"
     )
-    for name in MIGRATIONS:
+    for name in (name for name in MIGRATIONS if name in jobs):
         ref = image(jobs[name])
         print(f"{name} 使用 {ref}", flush=True)
         tag = ref.rsplit("/", 1)[-1].partition(":")[2]
@@ -553,6 +577,7 @@ def deploy(
         ensure_rabbitmq(infra)
         ensure_stateful_transitions(infra)
         ensure_livekit(infra)
+        ensure_bot(apps)
         ensure_shared_volume(docs)
         ensure_autoscalers(apps)
         if overlay == "kind":
@@ -570,7 +595,7 @@ def deploy(
         for name in INIT_JOBS:
             session.phase("init:" + name)
             run_job(init_jobs[name], finished.get(name))
-        for name in MIGRATIONS:
+        for name in (name for name in MIGRATIONS if name in jobs):
             session.phase("migration:" + name)
             run_job(jobs[name], finished.get(name))
         session.phase("replica-ownership")

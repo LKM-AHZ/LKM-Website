@@ -1,17 +1,5 @@
-# LKM Bot 社区机器人面板（AstrBot fork）：**可选组件**。
-# compose 侧由 `profiles: ['bot']` 隔离，k8s 无 profile 机制 → 用 `replicas: 0` 表达
-# 「默认不部署」（与 prefect/prometheus/grafana 同款手法）。启用：
-#   kubectl -n lkm scale deploy/lkmbot --replicas=1
-#
-# 与 compose 的差异及原因：
-#  1) data 由宿主机 bind 改 **PVC**：bot 的 data（sqlite、plugins、config）是有状态的单写者，
-#     PVC 是集群里表达持久化的唯一形态。配 `strategy: Recreate`——Recreate 而非 RollingUpdate，
-#     因为 RWO 卷不能被两个 Pod 同时挂载（滚动更新会卡在新 Pod 起不来），且 SQLite 双写会损坏。
-#  2) **不交付 shipyard 沙箱清单**：Bay 经 Docker Engine API 在宿主 spawn 兄弟容器并 bind
-#     宿主机路径，而 k8s 节点多为 containerd（无 docker.sock），spawn 出的容器也不受 k8s
-#     调度与网络命名空间管理。需要沙箱时指向**集群外**的 Bay，见 README「已知限制」。
-#  3) 探针用 **tcpSocket**：bot 没有公开的健康端点，`/api/v1/*` 又绕过面板鉴权中间件
-#     （探活语义不真），故「端口在听」才是这个面板的正确就绪语义（同 acme-webroot 的教训）。
+# Shared PostgreSQL/Redis bot deployment; requires provisioned credentials and RWX.
+# Existing SQLite/RWO installations must follow docs/BOT_HA.md before enabling it.
 apiVersion: v1
 kind: Service
 metadata:
@@ -37,9 +25,10 @@ metadata:
     app.kubernetes.io/component: app
     app.kubernetes.io/part-of: lkm
 spec:
-  replicas: 0
+  replicas: 2
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   selector:
     matchLabels:
       app.kubernetes.io/name: lkmbot
@@ -50,6 +39,14 @@ spec:
         app.kubernetes.io/component: app
         app.kubernetes.io/part-of: lkm
     spec:
+      terminationGracePeriodSeconds: 90
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: lkmbot
       containers:
         - name: lkmbot
           image: lkm-bot:latest
@@ -58,6 +55,26 @@ spec:
             - name: http
               containerPort: 6185
           env:
+            - name: LKM_BOT_HA
+              value: "true"
+            - name: LKM_BOT_MIGRATE_ON_START
+              value: "false"
+            - name: LKM_BOT_DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: LKM_BOT_DATABASE_URL }
+            - name: LKM_BOT_DASHBOARD_JWT_SECRET
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: LKM_BOT_DASHBOARD_JWT_SECRET }
+            - name: LKM_BOT_REDIS_URL
+              value: redis://redis:6379/4
+            - name: LKM_BOT_REDIS_SENTINELS
+              valueFrom:
+                configMapKeyRef: { name: lkm-config, key: LKM_REDIS_SENTINEL_HOSTS }
+            - name: LKM_BOT_REDIS_MASTER
+              valueFrom:
+                configMapKeyRef: { name: lkm-config, key: LKM_REDIS_SENTINEL_MASTER }
+            - name: LKM_BOT_TRACE_DB_PATH
+              value: /run/lkm-bot/traces.db
             - name: TZ
               value: Asia/Shanghai
             # 显式固定 data 路径（默认取 cwd，入口一改就漂移）
@@ -133,6 +150,8 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /LKMBot/data
+            - name: runtime
+              mountPath: /run/lkm-bot
             - name: jwtpub
               mountPath: /etc/lkm/jwt
               readOnly: true
@@ -152,7 +171,9 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: lkmbot-data
+            claimName: lkmbot-shared-data
+        - name: runtime
+          emptyDir: {}
         # SSO 验签公钥：只从 lkm-secrets 取这一个键（与网关读的是同一个）。Secret/键缺失
         # 时 Pod 照常起，但面板不可登录（fail-closed，绝不回落密码登录）。
         - name: jwtpub
@@ -166,12 +187,25 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: lkmbot-data
+  name: lkmbot-shared-data
   labels:
     app.kubernetes.io/part-of: lkm
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [ReadWriteMany]
   resources:
     requests:
-      # sqlite + 插件 + 会话数据；5Gi 给足余量（上传件走网关但不落这里，落 data/temp）
+      # Shared plugins, configuration, FAISS collections and temporary media.
       storage: 5Gi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: lkmbot
+  labels:
+    app.kubernetes.io/name: lkmbot
+    app.kubernetes.io/part-of: lkm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: lkmbot

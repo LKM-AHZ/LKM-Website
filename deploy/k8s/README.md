@@ -524,30 +524,34 @@ PV reclaim policy 影响。卸载前完成备份，不应将此命令当作无�
 
 ## 双镜像发布清单与 CI
 
+该发布链路现已扩展为 service/auth/bot 三镜像，保留原章节链接。Bot 数据搬迁、共享配置、
+插件恢复接口和待执行验收见 [Bot 高可用交付](../../docs/BOT_HA.md)。
+
 根仓库的手动 `Platform release` 工作流负责生产交付，限主分支和 RabbitMQ HA 入口。
-根契约门禁和 service/auth 固定 gitlink 的源码/schema 测试通过后，才进入 production
-环境构建两个独立镜像并调用本目录的发布器。CI 发布并发不取消已运行的实例，集群内仍
+根契约门禁和 service/auth/bot 固定 gitlink 的源码/schema 测试通过后，才进入 production
+环境构建三个独立镜像并调用本目录的发布器。CI 发布并发不取消已运行的实例，集群内仍
 由 owner/UID 发布锁互斥。service 的旧镜像更新旁路已移除。
 
 发布所需仓库变量及环境 Secret 见 [部署手册](../../docs/DEPLOYMENT.md#后端-ci-生产部署)。
-清单只记录 schema_version、根/service/auth 提交、overlay 及两个完整镜像 digest，不包含
+当前清单为 schema_version 2，记录根/service/auth/bot 提交、overlay 及三个完整镜像 digest，不包含
 凭据。生成、预览和发布示例（仅为操作说明，本轮未执行）：
 
 ```sh
 python3 deploy/k8s/release_bundle.py --overlay rabbitmq \
   --service-image 'registry.example/lkm-service@sha256:<64位摘要>' \
   --auth-image 'registry.example/lkm-auth@sha256:<64位摘要>' \
+  --bot-image 'registry.example/lkm-bot@sha256:<64位摘要>' \
   --output /tmp/release-bundle.json
 python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json
 python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply
 ```
 
 先检出选定根提交和对应子模块。生成与消费清单时均核对 gitlink 与实际 HEAD，并拒绝
-未提交的根源码或两个构建上下文；清单应放在 checkout 外。镜像映射同时覆盖迁移 Job、
+未提交的根源码或三个构建上下文；清单应放在 checkout 外。镜像映射同时覆盖迁移 Job、
 应用及引用同一镜像的 init container。其他基础设施镜像保持 overlay 中的版本。
 生产 `--apply` 必须带 bundle；kind 本地验证入口与只读 `--status` 保持独立。
 
-发布完成意味着初始化、两条迁移、新工作负载和 RPS 采集门禁全部通过；构建/推送成功
+发布完成意味着初始化、三条迁移、新工作负载和 RPS 采集门禁全部通过；构建/推送成功
 本身不代表已部署。失败可能保留已完成迁移及基础设施变化，重试仍走同一套互斥和门禁。
 归档用于追溯与重发，不会回退数据库；代码回滚须另行确认当前 schema 的兼容性。
 当前新增工作流、指标监听、控制器交接和回归用例均未运行验证。

@@ -199,6 +199,9 @@ spec:
                 secretKeyRef: { name: lkm-secrets, key: LKM_DB_PASSWORD }
             - name: LKM_PG_SYNCHRONOUS_MODE
               value: "true"
+            - name: LKM_BOT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: lkm-secrets, key: LKM_BOT_DB_PASSWORD, optional: true }
             - name: LKM_DB_PASSWORD
               valueFrom:
                 secretKeyRef: { name: lkm-secrets, key: LKM_DB_PASSWORD }
