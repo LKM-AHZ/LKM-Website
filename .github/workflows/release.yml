@@ -73,6 +73,52 @@ jobs:
           uv run pytest -q
           uv run --with 'testcontainers[postgres,redis]==4.15.0' pytest -m integration -q
 
+  auth-source-gates:
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ${{ vars.CI_POSTGRES_PASSWORD || 'postgres' }}
+          POSTGRES_DB: lkm_auth
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd 'pg_isready -U postgres'
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    env:
+      PYTEST_RUNNING: '1'
+      LKM_AUTH_DB_PASSWORD: ${{ vars.CI_POSTGRES_PASSWORD || 'postgres' }}
+      # 本机已有 service 容器，禁掉 conftest 的 docker 兜底（探测失败本就该直接报错）。
+      LKM_TEST_PG_AUTOSTART: '0'
+      # pulsar-client 只发 cp313/cp314 wheel：不钉解释器，uv 会选到无 wheel 的版本而 sync 失败。
+      UV_PYTHON: '3.13'
+      LKM_REDIS_URL: redis://localhost:6379/15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Check out the exact auth gitlink
+        run: git submodule update --init LKM-auth
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+      - name: Install pinned auth dependencies
+        working-directory: LKM-auth
+        run: uv sync --frozen
+      - name: Auth source gates for this exact gitlink
+        working-directory: LKM-auth
+        run: |
+          set -euo pipefail
+          uv run --frozen ruff check .
+          uv run --frozen pytest -q
+          uv run --frozen pytest -m integration -q
+
   bot-source-gates:
     if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -115,7 +161,7 @@ jobs:
           uv run --frozen pytest -q
 
   release:
-    needs: [contracts, source-gates, bot-source-gates]
+    needs: [contracts, source-gates, auth-source-gates, bot-source-gates]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment: production
