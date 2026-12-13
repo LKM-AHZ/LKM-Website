@@ -138,20 +138,16 @@ services:
       LKM_BOT_DATABASE_URL: ${LKM_BOT_DATABASE_URL:-}
       LKM_BOT_REDIS_URL: ${LKM_BOT_REDIS_URL:-}
       LKM_BOT_DASHBOARD_JWT_SECRET: ${LKM_BOT_DASHBOARD_JWT_SECRET:-}
-      # 必须 0.0.0.0：绑回环会让面板的「默认密码免校验」判定成立（见 auth_service.py），
-      # 且网关打容器 IP 会连不上
+      # 必须 0.0.0.0：网关按容器 IP 访问，绑回环会连不上。
       BOT_DASHBOARD_HOST: 0.0.0.0
       BOT_DASHBOARD_PORT: '6185'
       # 面板挂在子路径（默认 /bot）：后端据此收窄 cookie Path 与 302 Location（默认空 = 根路径）。
       # 与网关前缀同一变量（无尾斜杠形态，后端要的是纯前缀）。
       BOT_DASHBOARD_BASE_PATH: ${LKM_BOT_BASE_PATH:-/bot}
-      # 社区后台 SSO 的验签公钥（与网关同一份 jwt-public.pem，只读挂载）。**配置了这个变量
-      # 即进入后端接管模式**：面板密码登录/首启初始化/桌面会话入口全部关闭，只接受后台校验
-      # admin.bot_panel 后签发的一次性票据。公钥文件缺失/不可读 → 面板不可登录（fail-closed），
-      # 不会回落到第二套密码；只影响面板，其余 bot 功能照常。
+      # 社区后台 SSO 的验签公钥（与网关同一份 jwt-public.pem，只读挂载）。这是面板**唯一**
+      # 的登录方式：后台校验 admin.bot_panel 后签发一次性票据，bot 验签建会话。公钥缺失/不可读
+      # → 面板不可登录（fail-closed），但只影响面板，其余 bot 功能照常。
       LKM_BOT_SSO_PUBLIC_KEY_FILE: /etc/lkm/jwt/jwt-public.pem
-      # 仅独立面板部署（未配上面的 SSO 公钥）使用；集成部署下该密码无法登录。
-      BOT_DASHBOARD_INITIAL_PASSWORD: ${LKM_BOT_DASHBOARD_PASSWORD:-}
       # ── bot → backend 服务通道（媒体入库 + 读文件库）──
       # 后端根地址（容器内网名固定，不需要配置）；媒体改存后端对象存储（Local/S3 同一套）。
       LKM_SERVICE_BASE_URL: http://backend:8000
@@ -159,11 +155,6 @@ services:
       LKM_INTERNAL_TOKEN: ${LKM_BOT_INTERNAL_TOKEN:-}
       # 发给 IM 平台的媒体 URL 的公共 origin：复用站点域名变量（公共 URL 必须从公网可拉取）
       LKM_SERVICE_PUBLIC_ORIGIN: ${LKM_ORIGIN:-}
-      # ── 独立面板（未配 SSO 公钥）的社区账号登录代验 ──
-      # 集成部署已改由 SSO 接管，下面两项不再参与面板登录。
-      # AUTH 进程地址（容器内网名固定）+ 与 backend 同一把内部令牌
-      LKM_AUTH_BASE_URL: http://auth:${LKM_AUTH_PORT:-8001}
-      LKM_AUTH_INTERNAL_TOKEN: ${LKM_AUTH_HTTP_TOKEN:-}
     # 上游 compose 原有的加固项（根 compose 其余服务都没有，属有益偏离，已登记）
     security_opt:
       - no-new-privileges:true

@@ -121,16 +121,6 @@ spec:
             - name: LKM_BOT_SSO_ACCOUNT_LEVEL
               valueFrom:
                 configMapKeyRef: { name: lkm-config-botsso, key: LKM_BOT_SSO_ACCOUNT_LEVEL }
-            # 面板初始密码：**只取这一个键**（不 envFrom 整张 lkm-secrets——那会把 JWT/DB/
-            # 对象存储密钥一并灌进 bot 进程，见 app-config.yaml 的「谁真的用」原则）。
-            # optional=true：未在 .env 配该项时 Secret 里没有这个键，Pod 仍应正常起。
-            # 集成部署由 SSO 接管登录，该密码只对独立面板部署有意义。
-            - name: BOT_DASHBOARD_INITIAL_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: lkm-secrets
-                  key: LKM_BOT_DASHBOARD_PASSWORD
-                  optional: true
             # ── bot → backend 服务通道（媒体入库 + 读文件库）──
             # 后端根地址（同命名空间内网名）；媒体改存后端对象存储。
             - name: LKM_SERVICE_BASE_URL

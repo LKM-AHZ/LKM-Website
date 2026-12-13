@@ -119,7 +119,7 @@ certbot 每 12 小时续期，apisix-render 每 6 小时读取证书并重新渲
 | 上传 413 | 修改 `.env` 的 `LKM_MAX_UPLOAD_BYTES`，重建 backend 与 apisix-render；Bot 独立使用 `LKM_BOT_MAX_UPLOAD_BYTES` |
 | `/bot/` 502/503 | 确认启用了 bot profile，并检查 lkmbot 状态 |
 | Bot 面板白屏或资源 404 | 核对 `LKM_BOT_BASE_PATH` 与镜像构建参数；检查是否存在覆盖内置资源的 `LKM-bot/data/dist` |
-| Bot SSO 回到登录页 | 核对权限、公钥、AUTH 可达性及两侧 SSO issuer/audience/type 配置；查看 lkmbot 日志 |
+| Bot 面板提示不可用/SSO 503 | 核对权限、公钥、AUTH 可达性及两侧 SSO issuer/audience/type 配置；查看 lkmbot 日志 |
 | 沙箱无法启动 | 核对 Docker socket、`LKM_BOT_SHIP_DATA_DIR` 绝对路径和 access token；旧 Bay 对应 `sandbox.booter=shipyard` |
 
 ## 备份与恢复

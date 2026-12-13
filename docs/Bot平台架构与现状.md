@@ -94,7 +94,7 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
   `config_file_service.py`（配置附件）、`bot_config_service.py`（平台）、
   `provider_config_service.py`（模型源）；共享验证与保存逻辑在 `config_service.py`，
   装配入口是 `bot/dashboard/api/app.py`。路由直接依赖具体服务。
-- `bot/dashboard/server.py` 负责 Hypercorn、静态资源、上传大小限制、限流、TOTP、CORS/安全头
+- `bot/dashboard/server.py` 负责 Hypercorn、静态资源、上传大小限制、写操作限流、CORS/安全头
   和 Dashboard base path。
 - `bot/dashboard/api/open_api.py` 对外提供 OpenAPI 能力，供社区站或其他服务调用。
 
@@ -129,19 +129,17 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
   和 302 Location；默认空 = 根路径。
 - **面板 SSO**：`sso.py` 用社区后台签发的一次性 RS256 票据换取面板会话：
   - 校验 `iss` / `aud=lkm:bot` / `type=bot_sso` / `account_level=admin`；
-  - 校验 `jti` 一次性，失败统一拒绝（集成部署下没有可用的密码登录页）；
+  - 校验 `jti` 一次性，失败统一拒绝（503，面板没有可回落的登录页）；
   - 公钥只读，票据 60 秒过期，响应带 `no-store` / `no-referrer`；
-  - 设为 `LKM_BOT_SSO_PUBLIC_KEY(_FILE)` 即进入「后端接管」模式：密码登录、首启初始化与
-    桌面会话入口关闭，只有后台校验过 `admin.bot_panel` 的票据能建立面板会话；
+  - 这是面板**唯一**的登录方式：密码登录、首启初始化、TOTP 与桌面会话端点均已移除，
+    只有后台校验过 `admin.bot_panel` 的票据能建立面板会话；
   - 当前 `jti` 表在进程内存，**默认假设面板单副本**；扩多副本前必须改为共享存储。
 - **后端服务通道**：`backend_client.py` 是 bot → LKM-service 的唯一出口（`LKM_SERVICE_BASE_URL`
   + `LKM_INTERNAL_TOKEN`），负责媒体上传/重签/删除与文件库只读；`bot/core/media_storage.py`
   决定每条媒体是走后端还是回落本地 token 服务（开关是面板配置 `media_storage_mode`），调用点只有一处
   （`components.py` 的 `register_to_file_service` 与 `result_decorate/stage.py` 的 TTS/T2I）。
-- **账号统一**：`account_auth.py` 在**独立面板部署**（未配置 SSO 公钥）且
-  `dashboard.auth_mode` 为 `both`/`backend` 时，把面板登录的账号密码转给 AUTH 内部端点校验
-  （`/api/v1/auth/internal/verify-password`），只接受 `account_level=admin`。接入社区 SSO 后
-  该路径整体关闭，面板会话只由后台票据建立。
+- **账号统一**：原独立面板的账号代验（`account_auth.py` / `dashboard.auth_mode`）已随
+  独立部署形态移除；面板会话只由社区后台票据建立。
 
 ### 7.1 媒体与文件的双向链路
 
@@ -210,5 +208,5 @@ package.json 没有 `generate:api` 脚本；API 变化时按现有生成配置�
   对上游文件的本地修改。
 - 插件 API、Dashboard API 和 OpenAPI schema 变更时，必须同步更新 Dashboard client 与测试。
 - 面板部署在子路径时，所有浏览器可见的绝对路径必须经过 base path 工具，不得直接拼 `/api`。
-- SSO 是显式票据换取，不允许降级为“信任社区 Cookie”；配置了公钥后不允许回落到面板密码登录
+- SSO 是显式票据换取，不允许降级为“信任社区 Cookie”；不存在面板密码登录入口
   （公钥不可读时面板不可用，属 fail-closed）。

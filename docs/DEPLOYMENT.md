@@ -490,8 +490,8 @@ WebSocket 剥前缀后转发到 lkmbot，构建与运行均不依赖官网仓库
 
 ```sh
 # 1) 集成部署必需：配好 RS256 密钥（含公钥），见「二、配置环境变量」的 RS256 段。
-#    只要 lkmbot 配置了 LKM_BOT_SSO_PUBLIC_KEY(_FILE)，面板密码登录/首启初始化/桌面会话
-#    入口即关闭（fail-closed）；公钥不可读时面板不可登录，不会回落到第二套密码。
+#    面板**只能**凭后台签发的票据登录；公钥不可读时面板不可登录（fail-closed），
+#    不存在任何密码登录入口。
 sh deploy/jwt/gen-keys.sh
 # 2) 起 bot（网关 /bot 路由随主栈起时已生效，无需重启 apisix）
 docker compose --profile bot up -d --build
@@ -503,8 +503,8 @@ SMOKE_BOT=1 sh deploy/apisix/smoke.sh 127.0.0.1
 
 - **桌面客户端**：只有持有 `admin.bot_panel` 能力点的管理员能看到入口；宿主向后台换取一次性
   票据后打开面板。非管理员直接访问小程序路由会被拦下，面板自身也不再提供密码登录。
-- 浏览器直开 `https://community.example/bot/` 不再有独立登录：镜像不带面板静态资源；
-  即使单独挂载静态产物，SSO 模式下的登录 API 也返回 403，入口只剩后台签发的票据。
+- 浏览器直开 `https://community.example/bot/` 没有独立登录：镜像不带面板静态资源，
+  登录/初始化端点已从代码中移除，入口只剩后台签发的票据。
 
 停用 Bot：`docker compose stop lkmbot shipyard`。带 profile 的 `down` 会停止整个 Compose 项目。
 
@@ -534,11 +534,10 @@ compose 里 bot 侧的地址是固定的容器内网名（`http://backend:8000` 
 - 行为开关在**面板配置**里，不在环境变量：`media_storage_mode`（`auto`/`local`/`backend`）。
 - 存量文件不迁移：bot 本地已有的媒体仍由旧 token 端点提供（行为未变），新产生的媒体才入库。
 
-**面板身份统一（集成部署强制）**：面板身份完全由社区后台接管，bot 不再维护可登录的密码。
-lkmbot 配置了 SSO 公钥后，`/auth/login`、`/auth/setup` 与 `/auth/desktop-session` 一律 403，
-唯一入口是后台签发的一次性票据（后台先校验 `account_level=admin` 与 `admin.bot_panel`）。
-`dashboard.auth_mode`（`local`/`both`/`backend`）只在**独立面板部署**（未配置 SSO 公钥）时
-生效，集成部署不要依赖它。
+**面板身份统一（唯一形态）**：面板身份完全由社区后台接管，bot 不维护任何可登录的密码。
+`/auth/login`、`/auth/setup`、`/auth/desktop-session` 与 TOTP/账户编辑端点已删除，唯一入口是
+后台签发的一次性票据（后台先校验 `account_level=admin` 与 `admin.bot_panel`）。原
+`dashboard.auth_mode` 与独立面板部署形态已移除。
 
 **权限中心上线顺序**：先发布 auth（新增 `platform_accounts` / `role_permissions` 与内部权限接口），
 再执行一次业务库授权导入：
@@ -584,8 +583,7 @@ CDN 默认值只是死代码：面板始终在 `setupMonaco` 里注入本地打�
 同一个键（`lint-imports` 之外，另有静态测试锁两侧默认值一致）。`ttl` 是唯一的例外：只有签发侧
 消费，故挂在 auth 服务上、不进共享锚点（k8s 表里有它但 lkmbot 的 keyRef 不列），代码内另有
 300s 上界钳制。消费侧**现在会校验 `iss`**——此前签发时写入 `iss` 却从不校验，等于放行任何持同一
-audience 的签发方；不符或缺失一律拒绝票据（302/401，fail-safe，不会变成 5xx，也不会退回
-密码登录）。注意
+audience 的签发方；不符或缺失一律拒绝票据（503，fail-closed，不会退回密码登录）。注意
 `account_level` 同时是**铸票门禁**（`mint_ticket` 与 internal 端点都拿它做相等比较），调低等于
 放宽免登范围，详见 `.env.example` 的「LKM Bot」段。
 
