@@ -392,8 +392,22 @@ PVC 开启 `keepAfterDeletion`，删除 RedisFailover 后需单独处理保留�
 现场的 Operator 和 CRD 应使用匹配版本。
 
 三套均开启 AOF、每秒刷盘。Redis 内存限制 1Gi，`maxmemory` 512Mi，为复制和持久化
-留出余量。core/realtime 不驱逐键，内存达到上限会拒绝需要分配内存的写入；cache
-使用 allkeys-lru。三套实例的部署不会自动启用应用的缓存分流或 Centrifugo。
+留出余量。三套均不驱逐键，内存达到上限会拒绝需要分配内存的写入；cache 的
+CAS 版本和失效代次不能被提前驱逐，缓存回填失败时读取回落 PostgreSQL。
+生产 overlay 已启用缓存分流：`user:snap/content/articles/columns/qa/exam/points:balance/
+points:leaderboard/moderation:rules/feed/follow/ver` 前缀走 redis-cache；锁、会话、限流、
+计数、Bloom 和 pub/sub 仍走 redis-core。缓存及同事务中的失效标记使用同一客户端。
+kind 保持单 Redis，不启用第二后端。
+
+Centrifugo 在生产启用两个副本，kind 启用一个副本并使用普通 Redis 地址。
+两种部署均校验聊天密钥；生产仍要求至少两个副本。允许的浏览器来源在各 overlay 的
+`site-identity.yaml` 中配置，生产换域名时需同步更新。
+来源列表使用[官方配置格式](https://centrifugal.dev/docs/server/configuration)：以空格分隔。
+
+WebSocket 好友在线状态采用每实例、每用户的独立租约，心跳只续期自己的成员。
+实例故障后的成员最长 90 秒失效，不会被其他实例保活；Redis 丢键后，各存活实例
+在后续心跳中重建自己的租约。新版使用独立键，滚动期间不读取旧版计数；升级窗口内
+只连接旧版实例的用户可能短暂显示离线。
 Sentinel 的主观下线阈值为 5 秒，failover-timeout 为 60 秒；这些参数不等于故障恢复 SLA。
 Redis 异步复制和每秒刷盘仍可能丢失最近写入，不能据此承诺跨切主的锁强一致或 RPO=0。
 

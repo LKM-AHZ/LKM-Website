@@ -32,6 +32,46 @@ def resources(docs, kind):
     return {r["metadata"]["name"]: r for r in docs if r["kind"] == kind}
 
 
+def test_chat_and_cache_configuration_is_usable_in_each_overlay(overlays):
+    for overlay, docs in overlays.items():
+        local = overlay == "kind"
+        config = resources(docs, "ConfigMap")["lkm-config"]
+        data = config["data"]
+        assert not any(key.startswith("LKM_") for key in config["metadata"])
+        assert data["LKM_CENTRIFUGO_URL"] == "http://centrifugo:8000"
+        chat = resources(docs, "Deployment")["centrifugo"]
+        assert chat["spec"]["replicas"] == (1 if local else 2)
+        env = {item["name"]: item for item in chat["spec"]["template"]["spec"]["containers"][0]["env"]}
+        origins = env["CENTRIFUGO_CLIENT_ALLOWED_ORIGINS"]["valueFrom"]["configMapKeyRef"]["key"]
+        assert data[origins] and ("localhost" in data[origins]) == local
+        assert all(origin.startswith("https://") and "," not in origin
+                   for origin in data[origins].split())
+        address = env["CENTRIFUGO_ENGINE_REDIS_ADDRESS"]["value"]
+        if local:
+            assert address == "redis://redis:6379"
+            assert not data.get("LKM_REDIS_SENTINEL_HOSTS_SECONDARY")
+        else:
+            assert "rfs-redis-realtime:26379" in address
+            assert data["LKM_REDIS_SENTINEL_HOSTS_SECONDARY"] == "rfs-redis-cache:26379"
+            cache = resources(docs, "RedisFailover")["redis-cache"]
+            assert "maxmemory-policy noeviction" in cache["spec"]["redis"]["customConfig"]
+
+
+@pytest.mark.parametrize("overlay,replicas", [("kind", 0), ("prod", 1)])
+def test_chat_gate_rejects_insufficient_replicas(release, overlays, overlay, replicas):
+    docs = copy.deepcopy(overlays[overlay])
+    resources(docs, "Deployment")["centrifugo"]["spec"]["replicas"] = replicas
+    with patch.object(release, "read_secret") as read, pytest.raises(RuntimeError, match="Centrifugo replicas"):
+        release.ensure_chat(docs, overlay=overlay)
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize("overlay", ["kind", "prod"])
+def test_chat_gate_still_rejects_missing_keys(release, overlays, overlay):
+    with patch.object(release, "read_secret", return_value={}), pytest.raises(RuntimeError, match="LKM_CENTRIFUGO_TOKEN_SECRET"):
+        release.ensure_chat(overlays[overlay], overlay=overlay)
+
+
 def test_only_rabbitmq_scales_queue_consumers(overlays):
     for name in ("kind", "prod"):
         assert not any(r["apiVersion"].startswith("keda.sh/") for r in overlays[name])
@@ -327,8 +367,8 @@ def test_sentinel_topology_keeps_data_and_separates_each_group(overlays, overlay
         config = spec["redis"]["customConfig"]
         assert "appendonly yes" in config
         assert "appendfsync everysec" in config
-        eviction = "allkeys-lru" if name == "redis-cache" else "noeviction"
-        assert f"maxmemory-policy {eviction}" in config
+        # Cache CAS epochs must survive memory pressure too.
+        assert "maxmemory-policy noeviction" in config
         assert spec["redis"]["terminationGracePeriod"] >= 60
         for role in ("redis", "sentinel"):
             settings = spec[role]
@@ -527,6 +567,9 @@ class Cluster:
                     "LKM_BOT_DASHBOARD_JWT_SECRET": "b" * 32,
                     "LKM_LIVEKIT_API_SECRET": "s" * 32,
                     "LIVEKIT_KEYS": "test-key: " + "s" * 32,
+                    "LKM_CENTRIFUGO_TOKEN_SECRET": "t" * 32,
+                    "LKM_CENTRIFUGO_SUBSCRIPTION_SECRET": "u" * 32,
+                    "LKM_CENTRIFUGO_API_KEY": "c" * 32,
                 }
                 return json.dumps({"data": {
                     key: base64.b64encode(value.encode()).decode()

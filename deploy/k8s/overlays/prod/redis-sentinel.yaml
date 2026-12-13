@@ -90,7 +90,9 @@ spec:
       - appendonly yes
       - appendfsync everysec
       - maxmemory 512mb
-      - maxmemory-policy allkeys-lru
+      # Cache CAS epochs and invalidation guards must survive memory pressure.
+      # Reject fills instead of evicting guards; readers fall back to PostgreSQL.
+      - maxmemory-policy noeviction
     storage:
       keepAfterDeletion: true
       persistentVolumeClaim:

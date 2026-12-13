@@ -10,6 +10,7 @@ kind: ConfigMap
 metadata:
   name: lkm-config
 data:
+  LKM_CENTRIFUGO_ALLOWED_ORIGINS: https://localhost:30443 https://localhost https://www.localhost:30443 https://www.localhost
   LKM_RP_ID: localhost
   LKM_ORIGIN: https://localhost
   LKM_GITHUB_REDIRECT_URI: https://localhost/api/v1/auth/oauth/github/callback

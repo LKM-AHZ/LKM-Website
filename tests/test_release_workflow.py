@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_root_release_requires_source_and_contract_gates_before_publication():
     workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
     release = workflow["jobs"]["release"]
-    assert set(release["needs"]) == {"contracts", "source-gates", "bot-source-gates"}
+    assert set(release["needs"]) == {
+        "contracts", "source-gates", "auth-source-gates", "bot-source-gates",
+    }
     assert release["environment"] == "production"
     assert workflow["concurrency"]["cancel-in-progress"] is False
     steps = release["steps"]

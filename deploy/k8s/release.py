@@ -427,11 +427,11 @@ def ensure_blog_storage(apps: list[dict]) -> None:
             )
 
 
-def ensure_chat(docs: list[dict]) -> None:
-    config = next((r.get("data", {}) for r in docs if r["kind"] == "ConfigMap" and r["metadata"]["name"] == "lkm-config"), {})
+def ensure_chat(docs: list[dict], *, overlay: str) -> None:
     realtime = next((r for r in docs if r["kind"] == "Deployment" and r["metadata"]["name"] == "centrifugo"), None)
-    if realtime is None or realtime["spec"].get("replicas", 1) < 2:
-        raise RuntimeError("PG chat requires at least two Centrifugo replicas")
+    minimum = 1 if overlay == "kind" else 2
+    if realtime is None or realtime["spec"].get("replicas", 1) < minimum:
+        raise RuntimeError(f"PG chat requires at least {minimum} Centrifugo replicas")
     secret = read_secret("lkm-secrets")
     for key in ("LKM_CENTRIFUGO_TOKEN_SECRET", "LKM_CENTRIFUGO_SUBSCRIPTION_SECRET", "LKM_CENTRIFUGO_API_KEY"):
         if len(secret.get(key, "")) < 32:
@@ -619,7 +619,7 @@ def deploy(
         ensure_livekit(infra)
         ensure_bot(apps)
         ensure_blog_storage(apps)
-        ensure_chat(docs)
+        ensure_chat(docs, overlay=overlay)
         ensure_shared_volume(docs)
         ensure_autoscalers(apps)
         if overlay == "kind":

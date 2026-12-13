@@ -5,10 +5,10 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  LKM_CENTRIFUGO_URL: http://centrifugo:8000
-  LKM_CENTRIFUGO_ALLOWED_ORIGINS: 'http://localhost:3000'
   name: lkm-config
 data:
+  LKM_CENTRIFUGO_URL: http://centrifugo:8000
+  LKM_CENTRIFUGO_ALLOWED_ORIGINS: 'http://localhost:3000'
   LKM_ENV: production
   # 公网 Host 白名单。**内网服务名与回环必须列入**：kubelet 的
   # httpGet 探针直连 Pod IP（Host 为 Pod IP，非 127.0.0.1），exec 探针走回环；

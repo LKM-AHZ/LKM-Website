@@ -10,6 +10,12 @@ kind: ConfigMap
 metadata:
   name: lkm-config
 data:
+  LKM_CENTRIFUGO_ALLOWED_ORIGINS: https://community.example https://www.community.example
+  # Only rebuildable read caches use the isolated backend. Coordination,
+  # counters, sessions and Bloom membership remain on redis-core.
+  LKM_REDIS_SENTINEL_HOSTS_SECONDARY: rfs-redis-cache:26379
+  LKM_REDIS_SENTINEL_MASTER_SECONDARY: mymaster
+  LKM_REDIS_SECONDARY_PREFIXES: user:snap,content,articles,columns,qa,exam,points:balance,points:leaderboard,moderation:rules,feed,follow,ver
   LKM_RP_ID: community.example
   LKM_ORIGIN: https://community.example
   LKM_GITHUB_REDIRECT_URI: https://community.example/api/v1/auth/oauth/github/callback
