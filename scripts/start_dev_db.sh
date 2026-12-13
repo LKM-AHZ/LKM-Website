@@ -79,7 +79,7 @@ fi
 
 export PGPASSWORD
 PGPASSWORD="$(cat "$PASSWORD_FILE")"
-for database in lkm lkm_auth; do
+for database in lkm lkm_auth lkm_bot; do
   if ! "$PG_BIN/psql" -h 127.0.0.1 -p "$PORT" -U postgres -d "$database" \
     -Atqc 'SELECT 1' >/dev/null 2>&1; then
     "$PG_BIN/createdb" -h 127.0.0.1 -p "$PORT" -U postgres "$database"
@@ -101,4 +101,5 @@ LKM_AUTH_DB_USER=postgres
 LKM_AUTH_DB_PASSWORD=$PGPASSWORD
 EOF
 fi
-printf '[lkm] 本地 PostgreSQL 已就绪: 127.0.0.1:%s (lkm, lkm_auth)\n' "$PORT"
+printf '[lkm] 本地 PostgreSQL 已就绪: 127.0.0.1:%s (lkm, lkm_auth, lkm_bot)\n' "$PORT"
+printf '[lkm] 运行 LKM-bot 前设置: export LKM_BOT_DATABASE_URL=postgresql+psycopg://postgres:%s@127.0.0.1:%s/lkm_bot\n' "$PGPASSWORD" "$PORT"

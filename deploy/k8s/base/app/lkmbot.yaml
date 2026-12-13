@@ -83,8 +83,6 @@ spec:
             - name: LKM_BOT_REDIS_MASTER
               valueFrom:
                 configMapKeyRef: { name: lkm-config, key: LKM_REDIS_SENTINEL_MASTER }
-            - name: LKM_BOT_TRACE_DB_PATH
-              value: /run/lkm-bot/traces.db
             - name: TZ
               value: Asia/Shanghai
             # 显式固定 data 路径（默认取 cwd，入口一改就漂移）
@@ -150,8 +148,6 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /LKMBot/data
-            - name: runtime
-              mountPath: /run/lkm-bot
             - name: jwtpub
               mountPath: /etc/lkm/jwt
               readOnly: true
@@ -172,8 +168,6 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: lkmbot-shared-data
-        - name: runtime
-          emptyDir: {}
         # SSO 验签公钥：只从 lkm-secrets 取这一个键（与网关读的是同一个）。Secret/键缺失
         # 时 Pod 照常起，但面板不可登录（fail-closed，绝不回落密码登录）。
         - name: jwtpub

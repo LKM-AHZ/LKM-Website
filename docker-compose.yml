@@ -129,13 +129,17 @@ services:
       context: ./LKM-bot
       dockerfile: Dockerfile
     image: lkm-bot:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       # SSO 票据协议值与签发侧 auth 同源，消费侧据此验签并校验 account_level。
       <<: [*bot-sso-env, *chat-env]
       TZ: Asia/Shanghai
       # 显式固定 data 路径（默认取 cwd，入口一改就漂移）
       BOT_ROOT: /LKMBot
-      LKM_BOT_DATABASE_URL: ${LKM_BOT_DATABASE_URL:-}
+      # Bot 只支持 PostgreSQL：缺变量直接让 compose 报错
+      LKM_BOT_DATABASE_URL: ${LKM_BOT_DATABASE_URL:?set LKM_BOT_DATABASE_URL (postgresql+psycopg://...)}
       LKM_BOT_REDIS_URL: ${LKM_BOT_REDIS_URL:-}
       LKM_BOT_DASHBOARD_JWT_SECRET: ${LKM_BOT_DASHBOARD_JWT_SECRET:-}
       # 必须 0.0.0.0：网关按容器 IP 访问，绑回环会连不上。
@@ -155,18 +159,15 @@ services:
       LKM_INTERNAL_TOKEN: ${LKM_BOT_INTERNAL_TOKEN:-}
       # 发给 IM 平台的媒体 URL 的公共 origin：复用站点域名变量（公共 URL 必须从公网可拉取）
       LKM_SERVICE_PUBLIC_ORIGIN: ${LKM_ORIGIN:-}
-    # 上游 compose 原有的加固项（根 compose 其余服务都没有，属有益偏离，已登记）
-    security_opt:
       - no-new-privileges:true
-    # 用宿主机 bind 而非命名卷：shipyard 要把宿主机路径 bind 进它 spawn 的沙箱容器
-    # （命名卷没有可用的宿主路径）
+    # 用宿主机 bind 而非命名卷
     volumes:
       - ./LKM-bot/data:/LKMBot/data
       # RS256 公钥（只读）：与网关同源，bot 只持有公钥（无法伪造社区票据）。
       # 目录不存在时 docker 会建空目录 → SSO 自动关闭，不硬失败。
       - ./deploy/jwt/keys:/etc/lkm/jwt:ro
     healthcheck:
-      # bot 没有公开的健康端点，/api/v1/* 又绕过面板鉴权中间件（探活语义不真），故用
+      # bot 没有公开的健康端点，/api/v1/* 又绕过面板鉴权中间件，故用
       # 「端口在听」——与 acme-webroot 的就绪语义同理
       test:
         ['CMD-SHELL', 'python -c "import socket; socket.create_connection((\"127.0.0.1\", 6185), 3)"']
@@ -178,7 +179,7 @@ services:
     networks:
       - lkm
 
-  # ── bot 代码沙箱（上游旧版 Shipyard Bay，profile=bot 可选）──
+  # ── bot 代码沙箱 ──
   shipyard:
     profiles: ['bot']
     image: soulter/shipyard-bay:latest

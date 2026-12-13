@@ -22,7 +22,7 @@ main.py
   └─ InitialLoader
        ├─ BotCoreLifecycle
        │    ├─ 平台适配器、消息流水线、插件、Provider、定时任务
-       │    └─ SQLite / 配置 / 日志 / 更新器
+       │    └─ PostgreSQL / 配置 / 日志 / 更新器
        └─ BotDashboard
             ├─ FastAPI ASGI API
             ├─ Hypercorn
@@ -65,7 +65,7 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
 | `bot/core/tools/`          | 内置工具：cron、知识库、消息、Web 搜索等                     |
 | `bot/core/knowledge_base/` | 知识库管理与检索                                             |
 | `bot/core/cron/`           | 定时任务管理器与事件                                         |
-| `bot/core/db/`             | SQLite 持久化、ORM 模型与 Repository                         |
+| `bot/core/db/`             | PostgreSQL 持久化、ORM 模型与 Repository                     |
 | `bot/core/computer/`       | 本地文件/终端/沙箱访问与权限控制                             |
 | `bot/core/config/`         | 配置模型、默认值、配置 profile 与迁移                        |
 | `bot/builtin_stars/`       | 内置命令与群聊上下文插件                                     |
@@ -159,7 +159,7 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
 
 | 场景 | 是否外联 | 目标 |
 | --- | --- | --- |
-| 使用统计 | **否** | 指标只写入本机 SQLite（`Metric.upload` 不再上报；上游的 `tickstats.soulter.top` 已移除） |
+| 使用统计 | **否** | 指标只写入本机 PostgreSQL（`Metric.upload` 不再上报；上游的 `tickstats.soulter.top` 已移除） |
 | 检查更新 | 用户点击时 | `api.github.com/repos/Alma1314/LKM-bot/releases`（GitHub REST，自带 User-Agent） |
 | 下载更新包 | 用户点击时 | 该 release 的 `zipball_url`（GitHub）；旧的托管包 registry 已移除 |
 | `/help` 公告 | **否** | 不再拉取上游公告 |
@@ -171,7 +171,7 @@ Pipeline 的上下文、调度器和阶段基类位于 `bot/core/pipeline/`；�
 ## 9. 数据与配置
 
 - 运行期数据目录默认由 `bot/core/utils/bot_path.py` 解析，包含：
-  - `data_v4.db`：主 SQLite 数据库；
+  - PostgreSQL `lkm_bot` 库：主数据库、知识库与诊断 trace；
   - `cmd_config.json`：核心配置；
   - `knowledge_base/kb.db`：知识库数据库；
   - `mcp_server.json`、`skills.json`、附件与临时文件。

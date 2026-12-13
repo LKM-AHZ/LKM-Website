@@ -4,7 +4,9 @@ Bot 高可用代码覆盖 PostgreSQL 主库与迁移链、共享知识库/交互
 
 ## 运行边界
 
-生产 Bot 使用独立 `lkm_bot` 数据库和非超级用户 `lkm_bot`。`LKM_BOT_DATABASE_URL` 支持 `postgresql://` 与 `postgresql+psycopg://`；默认独立单实例仍可使用 SQLite。声明 `LKM_BOT_HA=true` 后缺少 PostgreSQL 会直接退出，不能回落 SQLite。生产应用只读取 Alembic 版本，`migrate-bot` Job 在应用滚动前升级数据库。
+Bot **只支持 PostgreSQL**：`LKM_BOT_DATABASE_URL` 必填（`postgresql://` 或 `postgresql+psycopg://`），缺失或非 PG 时启动直接失败。主库、知识库、文档库、按钮回调与诊断 trace 全部落在 PG；仅旧 SQLite 搬迁脚本、MaiBot 导入源与旧备份中的 `doc.db` 仍以只读方式打开 SQLite。生产应用只读取 Alembic 版本，`migrate-bot` Job 在应用滚动前升级数据库。
+
+**多副本**部署设置 `LKM_BOT_HA=true`：强制共享 Redis、校验 `LKM_BOT_DASHBOARD_JWT_SECRET` 长度并启用跨副本占位/领导权；单实例 PG 部署可不设该开关。
 
 Redis 采用 core 实例的独立 DB 4。Kubernetes 从 `lkm-config` 读取 Sentinel 地址与 `mymaster` 名称；本地 Compose 可使用 `LKM_BOT_REDIS_URL=redis://redis:6379/4`。需要 Redis 鉴权时，直接 URL 可携带凭据；Sentinel 模式使用 `LKM_BOT_REDIS_PASSWORD`、`LKM_BOT_REDIS_SENTINEL_PASSWORD`，必须向 Bot 单独注入相应 Secret 键。
 
@@ -20,7 +22,7 @@ SSO、入站消息、Cron 执行与跨副本发送先在 Redis 原子占位；Po
 
 配置初始化由共享文件锁串行化；保存时拒绝覆盖其他副本已经更新的文件。各副本约每 5 秒刷新共享配置、适配器、供应商、流水线、路由和插件代码。插件运行环境应由相同镜像提供；运行时安装第三方 Python 包仍会改变容器本地环境，生产应把新依赖加入镜像后滚动发布。插件自身的本地数据库、文件锁以外的进程状态或后台定时器，需要插件单独适配，不能由框架自动提供容灾。
 
-面板签名密钥只从 `LKM_BOT_DASHBOARD_JWT_SECRET` 读取，并且不写回共享配置文件。各副本必须相同，至少 32 个随机字符。它与社区 SSO RS256 公钥、内部服务令牌分别配置。诊断 trace SQLite 位于 Pod 的 `/run/lkm-bot` emptyDir，仅保留本机诊断数据，不是共享业务真相。
+面板签名密钥只从 `LKM_BOT_DASHBOARD_JWT_SECRET` 读取，并且不写回共享配置文件。各副本必须相同，至少 32 个随机字符。它与社区 SSO RS256 公钥、内部服务令牌分别配置。诊断 trace 存于共享 PostgreSQL 的 `bot_trace` schema，多副本共享；每个副本以主机名标识自己的 running trace，重启时只收敛本机遗留记录，其他主机上仍活跃的 trace 不会被误中断。
 
 ## 插件会话恢复接口
 
@@ -91,7 +93,7 @@ Bot 固定初始 2 副本，HPA 2–6，滚动发布 `maxUnavailable=1,maxSurge=
 ## 待执行验收
 
 - SQLite 原有回归，以及 `tests/test_ha_storage.py`。
-- 独立 PG/Redis 下设置 `LKM_BOT_TEST_DATABASE_URL`、`LKM_BOT_TEST_REDIS_URL`，执行 `tests/integration/test_bot_ha.py`；覆盖竞争选主、失租清理、Redis 丢失占位、共享限流、方言读写、会话恢复、跨实例响应、Cron 去重。
+- 独立 PG/Redis 下设置 `LKM_BOT_TEST_DATABASE_URL`、`LKM_BOT_TEST_REDIS_URL` 并声明 `LKM_BOT_HA=true`，执行 `tests/integration/test_bot_ha.py`；覆盖竞争选主、失租清理、Redis 丢失占位、共享限流、方言读写、会话恢复、跨实例响应、Cron 去重。
 - 根部署合同、三镜像 bundle、迁移屏障、文档链接、清单渲染与镜像构建。
 - 真实迁移 dry-run、全量导入、断点续跑、冲突拒绝和两端计数/校验和对账。
 - 逐项演练 Bot Pod/节点故障、PG 主库切换、Redis 主从切换与网络分区、旧 leader 长时间暂停、RWX 故障、滚动发布、WS 重连与平台重复投递；记录中断时间、重复/未知结果和恢复过程。

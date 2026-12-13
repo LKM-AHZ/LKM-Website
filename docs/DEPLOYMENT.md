@@ -506,6 +506,11 @@ SMOKE_BOT=1 sh deploy/apisix/smoke.sh 127.0.0.1
 - 浏览器直开 `https://community.example/bot/` 没有独立登录：镜像不带面板静态资源，
   登录/初始化端点已从代码中移除，入口只剩后台签发的票据。
 
+**数据库**：Bot 只支持 PostgreSQL，compose 中 `lkmbot` 依赖 `postgres` 健康检查后启动；
+`LKM_BOT_DATABASE_URL`（如 `postgresql+psycopg://lkm_bot:<URL编码密码>@postgres:5432/lkm_bot`）
+必须指向可用数据库，缺失或非 PG 时进程直接退出。主库、知识库、按钮回调与诊断 trace 全部在该库；
+`LKM-bot/data` 只保留插件、配置、附件与 FAISS 等文件。
+
 停用 Bot：`docker compose stop lkmbot shipyard`。带 profile 的 `down` 会停止整个 Compose 项目。
 
 **Bot 管理 BFF（可选）**：backend 可用 API Key 读取面板 OpenAPI v1，配置
@@ -830,7 +835,7 @@ mkdir -p backups/extra
 docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" lkm_auth' > backups/extra/auth.sql
 # 保留 Prefect 编排数据库
 docker compose exec -T prefect-postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backups/extra/prefect.sql
-# 启用 Bot 时另备份宿主机 LKM-bot/data（停 Bot 后复制），以及所用沙箱数据
+# 启用 Bot 时另备份 PostgreSQL 的 lkm_bot 库（pg_dump）与宿主机 LKM-bot/data（停 Bot 后复制），以及所用沙箱数据
 ```
 
 检查每条命令退出码和产物，按日期保存到独立介质；同时保管恢复所需的配置与密钥。
@@ -969,7 +974,7 @@ Bot 另需独立数据库、共享会话密钥和 RWX 存储，详见 [Bot 高�
 | 文件与头像 | `minio_data` | 与业务库使用一致恢复点 |
 | 博客仓库 | `backend_data` | 与业务记录一起备份 |
 | Prefect | `prefect_pg_data` | 备份编排运行数据；deployment 定义可由 worker 重建 |
-| Bot | `LKM-bot/data` bind 目录 | 启用时单独备份；沙箱按配置另备 |
+| Bot | PostgreSQL `lkm_bot` + `LKM-bot/data` bind 目录 | `pg_dump lkm_bot` 与数据目录都需备份；沙箱按配置另备 |
 | Redis | 缓存、限流和租约 | 默认不持久化，重启后重建 |
 
 可选 Infisical、ClickHouse/SigNoz、监控数据和密钥材料按实际启用范围补充备份策略。

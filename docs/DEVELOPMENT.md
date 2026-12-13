@@ -60,6 +60,8 @@ Bot 的部署参数走环境变量（默认值即当前行为），不写进根�
 - `LKM_UPDATE_REPOSITORY`：更新源与测速/代理检测使用的 GitHub `owner/repo`（fork/镜像时覆盖）。
 - `LKM_BAY_IMAGE`、`LKM_BAY_PORT`、`LKM_BAY_HOST`、`LKM_DOCKER_SOCKET`、`LKM_BAY_DATA_DIR`、`LKM_BAY_HEALTH_TIMEOUT_S`：自动拉起 Bay 沙箱时的容器参数。
 - `LKM_BOT_REQUIRED_ACCOUNT_LEVEL`：社区账号登录面板所需的最低账号等级。
+- `LKM_BOT_DATABASE_URL`：**必填的 PostgreSQL 连接串**；Bot 不再支持 SQLite。`scripts/start_dev_db.sh` 会创建 `lkm_bot` 库并打印可直接 export 的 URL。
+- `LKM_BOT_HA=true` + `LKM_BOT_REDIS_URL`：多副本时启用共享 Redis 与 HA 校验；单实例 PG 部署可不设。
 - `LKM_SERVICE_UPLOAD_TIMEOUT_S`、`LKM_SERVICE_CONNECT_TIMEOUT_S`、`LKM_BACKEND_BREAKER_THRESHOLD`、`LKM_BACKEND_BREAKER_COOLDOWN_S`、`LKM_BACKEND_RETRY_DELAY_S`：bot → backend 客户端的超时与熔断。
 - `LKM_DASHBOARD_DEV_PROXY`：面板 `pnpm dev` 的 `/api` 代理目标（仅开发）。
 
@@ -69,8 +71,8 @@ Bot 的部署参数走环境变量（默认值即当前行为），不写进根�
 - **Flutter/Dart**：桌面客户端，版本与平台工具见 `LKM-desktop/README.md`。
 - **Node.js 24+ + pnpm**：Bot 面板及桌面 WebF 模块，使用各自 package.json 声明的版本与锁文件。
 - **Python 3.13 + uv**:后端依赖与运行。
-- **PostgreSQL**:后端必需；先启动数据库，并创建 `lkm` 数据库。连接参数见
-  `LKM-service/.env.example`，未配置时默认连接 `localhost:5432/lkm`，用户 `postgres`。
+- **PostgreSQL**:后端与 Bot 必需；先启动数据库，并创建 `lkm`、`lkm_auth` 与 `lkm_bot` 数据库。
+  连接参数见 `LKM-service/.env.example`；Bot 通过 `LKM_BOT_DATABASE_URL` 连接 `lkm_bot`。
 - **Redis(可选)**:后端 `LKM_REDIS_URL` 留空时会**回退到单机内存版限流**(fail-open),
   本地开发不装 Redis 也能跑;需要调试共享限流、缓存、租约、WS 广播时再启动 Redis；异步任务使用所选消息 broker。
 
