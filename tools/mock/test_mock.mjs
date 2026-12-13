@@ -120,5 +120,34 @@ const gap = out.paths['/api/v1/gap/endpoint'].get.responses['200'];
 assert.equal(gap.content['application/json'].examples.recorded.value[0].id, 'g1');
 assert.equal(gap.headers['X-Total'].schema.example, 1);
 
+// Real contract: the application's primary REST reads must not sample `{}`
+// or the literal "string", and feed links must refer to those same post IDs.
+const contract = path.resolve(here, '../../LKM-service/tests/contracts/openapi.json');
+execFileSync(process.execPath, [path.join(here, 'patch-spec.mjs'), contract, outPath]);
+const demoSpec = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+const response = (route) => demoSpec.paths[route].get.responses['200'];
+const examplesAt = (route) => response(route).content['application/json'].examples;
+const posts = examplesAt('/api/v1/sphere/posts').demo.value;
+assert.ok(posts.length >= 2);
+assert.equal(new Set(posts.map((post) => post.id)).size, posts.length);
+assert.ok(posts.every((post) => post.title !== 'string' && post.content.length > 20));
+assert.ok(posts.every((post) => post.publisher.name === 'mockuser'));
+assert.equal(response('/api/v1/sphere/posts').headers['X-Total'].schema.example, posts.length);
+for (const post of posts) {
+  assert.deepEqual(examplesAt('/api/v1/sphere/posts/{post_id}')[`demo-${post.id}`].value, post);
+}
+const feed = examplesAt('/api/v1/timeline').demo.value;
+assert.equal(feed.code, 0);
+assert.deepEqual(feed.data.items.map((row) => row.id), posts.map((row) => row.id));
+assert.equal(feed.data.next_cursor, null);
+// Recordings keep priority over defaults on compatibility routes.
+fs.writeFileSync(examplesPath, JSON.stringify({
+  'GET /api/v1/sphere/posts': { body: [{ id: 'recorded-post' }], xTotal: 1 },
+}));
+execFileSync(process.execPath, [path.join(here, 'patch-spec.mjs'), contract, outPath, examplesPath]);
+const recordedSpec = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+assert.equal(recordedSpec.paths['/api/v1/sphere/posts'].get.responses['200']
+  .content['application/json'].examples.recorded.value[0].id, 'recorded-post');
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('[mock-test] ok');

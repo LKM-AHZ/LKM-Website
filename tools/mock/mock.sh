@@ -91,14 +91,27 @@ run_prism() {
   # --errors: a request/response that violates the contract is answered with an
   # error instead of a silently mocked success, so undeclared request bodies
   # and missing fields surface during development instead of being papered over.
-  ( cd "$CACHE" && exec npx -y @stoplight/prism-cli@5.16.0 mock openapi.mock.json \
+  ( cd "$CACHE" && export CHOKIDAR_USEPOLLING=true CHOKIDAR_INTERVAL=1000 \
+      && exec npx -y @stoplight/prism-cli@5.16.0 mock openapi.mock.json \
       --host 127.0.0.1 --port "$prism_internal" --errors ) &
   local prism_pid=$!
   trap 'kill '"$prism_pid"' 2>/dev/null' EXIT INT TERM
+  local ready=false
   for _ in $(seq 1 80); do
-    curl -s -o /dev/null "http://127.0.0.1:$prism_internal/" && break
+    if ! kill -0 "$prism_pid" 2>/dev/null; then
+      echo "Prism exited before becoming ready." >&2
+      exit 1
+    fi
+    if curl -s --max-time 1 -o /dev/null "http://127.0.0.1:$prism_internal/"; then
+      ready=true
+      break
+    fi
     sleep 0.25
   done
+  if [[ "$ready" != true ]]; then
+    echo "Prism did not become ready at :$prism_internal; stopping." >&2
+    exit 1
+  fi
   "$service_py" "$ROOT/tools/mock/graphql_mock.py" \
     --port "$PRISM_PORT" --upstream "http://127.0.0.1:$prism_internal" \
     --schema "$gql_schema"

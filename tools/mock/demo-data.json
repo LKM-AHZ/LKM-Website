@@ -1,0 +1,272 @@
+{
+  "boards": [
+    {
+      "id": "00000000-0000-4000-8000-000000000100",
+      "slug": "community",
+      "title": "社区交流",
+      "description": "日常讨论与新鲜事",
+      "parentId": null,
+      "ownerId": "00000000-0000-4000-8000-000000000001",
+      "status": "active",
+      "requireCertified": false,
+      "dailyPostLimit": 20,
+      "isPublic": true,
+      "createdAt": "2026-12-13T08:00:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "slug": "engineering",
+      "title": "技术分享",
+      "description": "记录实践中的发现",
+      "parentId": null,
+      "ownerId": "00000000-0000-4000-8000-000000000001",
+      "status": "active",
+      "requireCertified": false,
+      "dailyPostLimit": 20,
+      "isPublic": true,
+      "createdAt": "2026-12-13T08:00:00Z"
+    }
+  ],
+  "content": [
+    {
+      "id": "00000000-0000-4000-8000-000000000200",
+      "contentType": "discussion",
+      "boardId": "00000000-0000-4000-8000-000000000100",
+      "authorId": "00000000-0000-4000-8000-000000000001",
+      "authorName": "小林",
+      "publisher": null,
+      "department": null,
+      "columnId": null,
+      "columnTitle": "",
+      "qaQuestionId": null,
+      "slug": "demo-1",
+      "title": "欢迎来到 LKM 社区",
+      "excerpt": "这里是本地演示社区。你可以浏览帖子、查看详情和切换板块。",
+      "summary": "这里是本地演示社区。你可以浏览帖子、查看详情和切换板块。",
+      "cover": null,
+      "keywords": [
+        "社区",
+        "演示"
+      ],
+      "content": "# 欢迎来到 LKM 社区\n\n这里是本地演示社区。你可以浏览帖子、查看详情和切换板块。\n\n## 可以体验什么\n\n- 浏览真实形状的数据\n- 从列表进入详情\n- 查看评论和互动计数",
+      "tags": [
+        "生活"
+      ],
+      "status": "published",
+      "isPinned": true,
+      "isFeatured": false,
+      "viewCount": 128,
+      "likeCount": 12,
+      "commentCount": 2,
+      "bookmarkCount": 3,
+      "forwardCount": 0,
+      "readingTime": 2,
+      "createdAt": "2026-12-13T08:00:00Z",
+      "publishedAt": "2026-12-13T08:00:00Z",
+      "version": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000201",
+      "contentType": "discussion",
+      "boardId": "00000000-0000-4000-8000-000000000101",
+      "authorId": "00000000-0000-4000-8000-000000000001",
+      "authorName": "小林",
+      "publisher": null,
+      "department": null,
+      "columnId": null,
+      "columnTitle": "",
+      "qaQuestionId": null,
+      "slug": "demo-2",
+      "title": "你的桌面工作流是什么样的？",
+      "excerpt": "分享一下今天的桌面安排：任务列表、音乐和一杯咖啡。",
+      "summary": "分享一下今天的桌面安排：任务列表、音乐和一杯咖啡。",
+      "cover": null,
+      "keywords": [
+        "社区",
+        "演示"
+      ],
+      "content": "# 你的桌面工作流是什么样的？\n\n分享一下今天的桌面安排：任务列表、音乐和一杯咖啡。\n\n## 可以体验什么\n\n- 浏览真实形状的数据\n- 从列表进入详情\n- 查看评论和互动计数",
+      "tags": [
+        "技术"
+      ],
+      "status": "published",
+      "isPinned": false,
+      "isFeatured": false,
+      "viewCount": 165,
+      "likeCount": 13,
+      "commentCount": 0,
+      "bookmarkCount": 4,
+      "forwardCount": 0,
+      "readingTime": 2,
+      "createdAt": "2026-12-13T08:00:00Z",
+      "publishedAt": "2026-12-13T08:00:00Z",
+      "version": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000202",
+      "contentType": "article",
+      "boardId": "00000000-0000-4000-8000-000000000100",
+      "authorId": "00000000-0000-4000-8000-000000000001",
+      "authorName": "小林",
+      "publisher": null,
+      "department": null,
+      "columnId": null,
+      "columnTitle": "",
+      "qaQuestionId": null,
+      "slug": "demo-3",
+      "title": "从零搭建一个可靠的服务",
+      "excerpt": "本文介绍健康检查、对象存储和多实例部署的基本思路。",
+      "summary": "本文介绍健康检查、对象存储和多实例部署的基本思路。",
+      "cover": null,
+      "keywords": [
+        "社区",
+        "演示"
+      ],
+      "content": "# 从零搭建一个可靠的服务\n\n本文介绍健康检查、对象存储和多实例部署的基本思路。\n\n## 可以体验什么\n\n- 浏览真实形状的数据\n- 从列表进入详情\n- 查看评论和互动计数",
+      "tags": [
+        "生活"
+      ],
+      "status": "published",
+      "isPinned": false,
+      "isFeatured": true,
+      "viewCount": 202,
+      "likeCount": 14,
+      "commentCount": 0,
+      "bookmarkCount": 5,
+      "forwardCount": 0,
+      "readingTime": 2,
+      "createdAt": "2026-12-13T08:00:00Z",
+      "publishedAt": "2026-12-13T08:00:00Z",
+      "version": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000203",
+      "contentType": "column_post",
+      "boardId": "00000000-0000-4000-8000-000000000101",
+      "authorId": "00000000-0000-4000-8000-000000000001",
+      "authorName": "小林",
+      "publisher": null,
+      "department": null,
+      "columnId": "00000000-0000-4000-8000-000000000300",
+      "columnTitle": "开发手记",
+      "qaQuestionId": null,
+      "slug": "demo-4",
+      "title": "开发手记：让界面先跑起来",
+      "excerpt": "先准备可信的演示数据，再验证加载、列表与详情状态。",
+      "summary": "先准备可信的演示数据，再验证加载、列表与详情状态。",
+      "cover": null,
+      "keywords": [
+        "社区",
+        "演示"
+      ],
+      "content": "# 开发手记：让界面先跑起来\n\n先准备可信的演示数据，再验证加载、列表与详情状态。\n\n## 可以体验什么\n\n- 浏览真实形状的数据\n- 从列表进入详情\n- 查看评论和互动计数",
+      "tags": [
+        "技术"
+      ],
+      "status": "published",
+      "isPinned": false,
+      "isFeatured": false,
+      "viewCount": 239,
+      "likeCount": 15,
+      "commentCount": 0,
+      "bookmarkCount": 6,
+      "forwardCount": 0,
+      "readingTime": 2,
+      "createdAt": "2026-12-13T08:00:00Z",
+      "publishedAt": "2026-12-13T08:00:00Z",
+      "version": 1
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000204",
+      "contentType": "blog_post",
+      "boardId": "00000000-0000-4000-8000-000000000100",
+      "authorId": "00000000-0000-4000-8000-000000000001",
+      "authorName": "小林",
+      "publisher": null,
+      "department": null,
+      "columnId": null,
+      "columnTitle": "",
+      "qaQuestionId": null,
+      "slug": "demo-5",
+      "title": "本周项目进展",
+      "excerpt": "完成了社区页面整理，下周继续改进阅读和交流体验。",
+      "summary": "完成了社区页面整理，下周继续改进阅读和交流体验。",
+      "cover": null,
+      "keywords": [
+        "社区",
+        "演示"
+      ],
+      "content": "# 本周项目进展\n\n完成了社区页面整理，下周继续改进阅读和交流体验。\n\n## 可以体验什么\n\n- 浏览真实形状的数据\n- 从列表进入详情\n- 查看评论和互动计数",
+      "tags": [
+        "生活"
+      ],
+      "status": "published",
+      "isPinned": false,
+      "isFeatured": false,
+      "viewCount": 276,
+      "likeCount": 16,
+      "commentCount": 0,
+      "bookmarkCount": 7,
+      "forwardCount": 0,
+      "readingTime": 2,
+      "createdAt": "2026-12-13T08:00:00Z",
+      "publishedAt": "2026-12-13T08:00:00Z",
+      "version": 1
+    }
+  ],
+  "comments": [
+    {
+      "id": "00000000-0000-4000-8000-000000000400",
+      "contentId": "00000000-0000-4000-8000-000000000200",
+      "authorId": "00000000-0000-4000-8000-000000000001",
+      "authorName": "小林",
+      "content": "欢迎试用，有想法可以在这里交流。",
+      "floorNumber": 1,
+      "parentId": null,
+      "likeCount": 1,
+      "liked": false,
+      "createdAt": "2026-12-13T08:00:00Z",
+      "children": []
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000401",
+      "contentId": "00000000-0000-4000-8000-000000000200",
+      "authorId": "00000000-0000-4000-8000-000000000001",
+      "authorName": "阿青",
+      "content": "列表和详情终于都有内容了！",
+      "floorNumber": 2,
+      "parentId": null,
+      "likeCount": 2,
+      "liked": false,
+      "createdAt": "2026-12-13T08:00:00Z",
+      "children": []
+    }
+  ],
+  "columns": [
+    {
+      "id": "00000000-0000-4000-8000-000000000300",
+      "ownerId": "00000000-0000-4000-8000-000000000001",
+      "applicationId": null,
+      "title": "开发手记",
+      "description": "记录从原型到可用产品的过程。",
+      "slug": "dev-notes",
+      "coverUrl": null,
+      "authorName": "小林",
+      "authorTitle": "开发者",
+      "authorBio": "把想法做成可以使用的东西。",
+      "avatarUrl": null,
+      "isVerified": true,
+      "followerCount": 42,
+      "likeCount": 18,
+      "subscribeCount": 42,
+      "articleCount": 1,
+      "tags": [
+        "开发",
+        "设计"
+      ],
+      "badges": [],
+      "boardId": "00000000-0000-4000-8000-000000000101",
+      "status": "active"
+    }
+  ]
+}

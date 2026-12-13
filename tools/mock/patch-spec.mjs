@@ -19,6 +19,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+const demo = JSON.parse(fs.readFileSync(
+  new URL('./demo-data.json', import.meta.url), 'utf8',
+));
+
 const [, , src, out, examplesPath] = process.argv;
 if (!src || !out) {
   console.error('usage: patch-spec.mjs <openapi.json> <out.json> [examples.json]');
@@ -215,6 +219,59 @@ setExample('/api/v1/stargate/accounts/me', 'get', account);
 setExample('/api/v1/stargate/accounts/{username}', 'get', account);
 setExample('/api/v1/meta', 'get', meta);
 setExample('/api/v1/health', 'get', health);
+
+// These compatibility endpoints deliberately have open object schemas. A
+// schema sampler cannot infer SnPost/Publisher or meaningful feed types.
+// Keep the GraphQL and REST read views on the same IDs and content.
+const publisher = {
+  id: account.id, name: account.name, nick: '小林', type: 0,
+  bio: '记录生活，也分享技术。', account_id: account.id,
+  picture: null, background: null, created_at: iso, updated_at: iso,
+};
+const posts = demo.content.map((row) => ({
+  id: row.id, title: row.title, description: row.excerpt, content: row.content,
+  slug: row.slug, language: 'zh-CN', type: 0, visibility: 0, content_type: 0,
+  publisher_id: account.id, publisher, attachments: [], tags: [], categories: [],
+  reactions_count: { thumbs_up: row.likeCount }, reactions_made: {},
+  upvotes: row.likeCount, downvotes: 0, views_total: row.viewCount,
+  views_unique: row.viewCount, replies_count: row.commentCount,
+  created_at: row.createdAt, updated_at: row.createdAt, published_at: row.publishedAt,
+}));
+const feed = demo.content.map((row, index) => ({
+  id: row.id, item_type: ({ column_post: 'column', blog_post: 'blog' })[row.contentType] ?? row.contentType,
+  author_id: row.authorId, author_name: row.authorName, board_id: row.boardId,
+  title: row.title, content_preview: row.excerpt, created_at: row.createdAt,
+  sort_score: demo.content.length - index, url: `/content/posts/${row.id}`,
+}));
+const envelope = (data) => ({ code: 0, message: 'ok', data });
+const demoResponses = {
+  '/api/v1/sphere/posts': posts,
+  '/api/v1/sphere/posts/featured': posts.slice(0, 2),
+  '/api/v1/sphere/posts/bookmarks': posts.slice(0, 1),
+  '/api/v1/sphere/posts/drafts': [],
+  '/api/v1/sphere/posts/{post_id}': posts[0],
+  '/api/v1/sphere/publishers': [publisher],
+  '/api/v1/sphere/publishers/of/{account_id}': [publisher],
+  '/api/v1/sphere/publishers/{identifier}': publisher,
+  '/api/v1/sphere/publishers/{publisher_name}/posts': posts,
+  '/api/v1/stargate/accounts/id/{user_id}': account,
+  '/api/v1/timeline': envelope({ items: feed, next_cursor: null }),
+};
+for (const [pathKey, value] of Object.entries(demoResponses)) {
+  // User recordings take priority. Do not invent routes absent from the contract.
+  if (recorded.has(`GET ${pathKey}`)) continue;
+  const response = spec.paths?.[pathKey]?.get?.responses?.['200'];
+  const media = response?.content?.['application/json'];
+  if (!media) continue;
+  media.examples = { demo: { value } };
+  if (pathKey === '/api/v1/sphere/posts/{post_id}') {
+    for (const post of posts) media.examples[`demo-${post.id}`] = { value: post };
+  }
+  const total = Array.isArray(value) ? value.length : value.data?.items?.length;
+  if (total !== undefined && response.headers?.['X-Total']) {
+    response.headers['X-Total'].schema.example = total;
+  }
+}
 
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, JSON.stringify(spec, null, 2));
