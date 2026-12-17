@@ -802,6 +802,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      LKM_SERVICE_HTTP_URL: ${LKM_SERVICE_HTTP_URL:-http://backend:8000}
       LKM_ENV: production
       LKM_EMAIL_PROVIDER: ${LKM_EMAIL_PROVIDER:-auto}
       LKM_SMTP_HOST: ${LKM_SMTP_HOST:-}

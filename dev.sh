@@ -29,6 +29,7 @@ GATEWAY_PORT="${GATEWAY_PORT:-8002}"
 
 # 双形态退役后认证只由独立 AUTH 进程提供：本地开发同时起 auth（固定 8001，见 auth/main.py）
 # 并通过内部缝地址/令牌把 backend 指过去。
+export LKM_SERVICE_HTTP_URL="${LKM_SERVICE_HTTP_URL:-http://127.0.0.1:$BACKEND_PORT}"
 export LKM_AUTH_HTTP_URL="${LKM_AUTH_HTTP_URL:-http://127.0.0.1:8001}"
 export LKM_AUTH_HTTP_TOKEN="${LKM_AUTH_HTTP_TOKEN:-dev-internal-auth-token-change-me-32chars}"
 

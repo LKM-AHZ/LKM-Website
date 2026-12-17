@@ -1063,7 +1063,10 @@ Compose 将发送配置透传到 `auth`；`worker-send` 经内部 HTTP 调用 AU
 Kubernetes 使用已有 `envFrom` 的 ConfigMap/Secret 配置上述变量；发送超时为 120 秒。
 
 帖子通知偏好及其他兼容功能新增业务库迁移 `0005_post_watch_preferences`、
-`0006_complete_backend_features`，配置与接口见 [后端兼容功能配置](BACKEND_FEATURES.md)。
+`0006_complete_backend_features`、`0007_remaining_backend_features`；AUTH 库增加
+`0002_oauth_app_metadata`。升级时两个库分别迁移至 `head`，历史媒体元数据可用
+`python -m scripts.backfill_media_metadata` 回填，配置与接口见
+[后端兼容功能配置](BACKEND_FEATURES.md)。
 使用 Alembic 的部署须在启动新版本前执行业务链 `alembic upgrade head`。
 未保存偏好的账号默认开启全部来源和事件，保存后按账号隔离；帖子通知由
 `worker-notify` 消费事务 outbox 投递，需运行 outbox relay 及 notify worker。

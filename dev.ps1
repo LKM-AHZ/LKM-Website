@@ -397,6 +397,9 @@ if ($Mode -ne "desktop") {
     }
 
     # 双形态退役后 auth 是后端的硬依赖: 注入内部缝地址/令牌 (与 dev.sh 默认值一致)。
+    if ([string]::IsNullOrWhiteSpace($env:LKM_SERVICE_HTTP_URL)) {
+        $env:LKM_SERVICE_HTTP_URL = "http://127.0.0.1:$BackPort"
+    }
     if ([string]::IsNullOrWhiteSpace($env:LKM_AUTH_HTTP_URL)) {
         $env:LKM_AUTH_HTTP_URL = "http://127.0.0.1:8001"
     }

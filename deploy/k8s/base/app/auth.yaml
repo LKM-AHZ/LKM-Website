@@ -71,6 +71,9 @@ spec:
             preStop:
               exec:
                 command: ['sh', '-c', 'sleep 10']
+          env:
+            - name: LKM_SERVICE_HTTP_URL
+              value: http://backend:8000
           envFrom:
             - configMapRef: { name: lkm-config }
             - configMapRef: { name: lkm-config-authdb }
