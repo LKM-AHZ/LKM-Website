@@ -158,11 +158,11 @@ prepare_ohos_dart() {
     log "首次启动 Flutter，下载定制 Dart SDK..."
     flutter --version >/dev/null 2>&1 || true
   fi
-  if ! python3 "$DESKTOP_DIR/buildtools/patch-ohos-dart-glibc.py" "$root"; then
+  if ! python3 "$DESKTOP_DIR/buildtools/ohos/patch-ohos-dart-glibc.py" "$root"; then
     error "Dart SDK glibc 兼容补丁失败。"
     return 1
   fi
-  if ! python3 "$DESKTOP_DIR/buildtools/patch-ohos-dart-sdk-hash.py" "$root"; then
+  if ! python3 "$DESKTOP_DIR/buildtools/ohos/patch-ohos-dart-sdk-hash.py" "$root"; then
     error "Dart SDK hash 兼容补丁失败。"
     return 1
   fi

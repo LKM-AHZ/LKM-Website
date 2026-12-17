@@ -159,6 +159,7 @@ services:
       LKM_INTERNAL_TOKEN: ${LKM_BOT_INTERNAL_TOKEN:-}
       # 发给 IM 平台的媒体 URL 的公共 origin：复用站点域名变量（公共 URL 必须从公网可拉取）
       LKM_SERVICE_PUBLIC_ORIGIN: ${LKM_ORIGIN:-}
+    security_opt:
       - no-new-privileges:true
     # 用宿主机 bind 而非命名卷
     volumes:
@@ -720,7 +721,7 @@ services:
       LKM_VERIFICATION_CODE_PEPPER: ${LKM_VERIFICATION_CODE_PEPPER:?生产需设置 LKM_VERIFICATION_CODE_PEPPER}
       # HarmonyOS Push Kit v3（默认关闭）：backend 用 ENABLED 决定是否接受
       # platform=huawei 的 token 注册，实际发送在 worker-notification。
-      # 取值/AGC 开通见 LKM-desktop/docs/HARMONYOS_PUSH.md。
+      # 取值/AGC 开通见 LKM-desktop/docs/platforms/ohos/HARMONYOS_PUSH.md。
       LKM_HUAWEI_PUSH_ENABLED: ${LKM_HUAWEI_PUSH_ENABLED:-false}
       LKM_HUAWEI_PUSH_PROJECT_ID: ${LKM_HUAWEI_PUSH_PROJECT_ID:-}
       LKM_HUAWEI_PUSH_KEY_ID: ${LKM_HUAWEI_PUSH_KEY_ID:-}

@@ -196,12 +196,12 @@ function Prepare-OhosDart {
         Write-Log "首次启动 Flutter，下载定制 Dart SDK ..."
         & flutter --version *> $null
     }
-    & $python (Join-Path $DeskDir "buildtools/patch-ohos-dart-glibc.py") $flutterRoot
+    & $python (Join-Path $DeskDir "buildtools/ohos/patch-ohos-dart-glibc.py") $flutterRoot
     if ($LASTEXITCODE -ne 0) {
         [Console]::Error.WriteLine("[lkm:error] Dart SDK glibc 兼容补丁失败。")
         exit 1
     }
-    & $python (Join-Path $DeskDir "buildtools/patch-ohos-dart-sdk-hash.py") $flutterRoot
+    & $python (Join-Path $DeskDir "buildtools/ohos/patch-ohos-dart-sdk-hash.py") $flutterRoot
     if ($LASTEXITCODE -ne 0) {
         [Console]::Error.WriteLine("[lkm:error] Dart SDK hash 兼容补丁失败。")
         exit 1
