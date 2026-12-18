@@ -1,6 +1,23 @@
 # Bot 高可用交付与切换
 
-Bot 高可用代码覆盖 PostgreSQL 主库与迁移链、共享知识库/交互卡片/按钮状态、Redis 票据和限流、可恢复会话、跨副本 WebChat 响应、适配器与 Cron/Life 选主，以及生产双副本部署。**前批次仅编写代码和更新依赖锁文件；2026-12-12 按新要求开始全量测试，并修复发现的问题。尚未部署或执行生产故障演练。** 上线验收尚未完成。
+Bot 高可用代码覆盖 PostgreSQL 主库与迁移链、共享知识库/交互卡片/按钮状态、Redis 票据和限流、可恢复会话、跨副本 WebChat 响应、适配器与 Cron/Life 选主，以及生产双副本部署。**2026-12-18 已在本地 PostgreSQL 16 + Redis 7 上执行 HA 回归、双副本共享状态集成、旧库迁移 CLI 与逻辑备份恢复演练（记录见下节）；尚未部署到集群，也未执行 Pod/节点/存储/网络故障注入。** 上线验收尚未完成，集群演练清单见 [HA 演练手册](./HA_DRILL_RUNBOOK.md)。
+
+## 本机验证记录（2026-12-18）
+
+以下为单机、独立临时 PG/Redis 上实际执行的结果，不等同于生产部署或故障演练：
+
+- 在 `LKM-bot/` 运行 `tests/test_ha_storage.py`、`tests/test_backup.py`、
+  `tests/unit/test_session_waiter_pipeline.py`、`tests/unit/test_cron_manager.py`、
+  `tests/unit/test_session_lock.py`：195 passed。
+- 设置隔离的 `LKM_BOT_TEST_DATABASE_URL`、`LKM_BOT_TEST_REDIS_URL`、`LKM_BOT_HA=true`
+  运行 `tests/integration/test_bot_ha.py`：6 passed，覆盖竞争选主、失租清理、Redis 丢失占位后的
+  PG 账本保护、共享限流、会话恢复、跨实例 WebChat 响应、Cron 单 leader/去重、迁移断点续跑与冲突拒绝。
+- 用旧结构 SQLite fixture 执行 `scripts/migrate_sqlite_to_pg.py --dry-run`、全量导入、重跑及
+  篡改目标后的冲突停止：各表两侧校验和一致、重跑退出码 0、冲突不覆盖且源文件 SHA-256 不变。
+- 对导入后的库执行 `pg_dump -Fc` 并恢复到新库，行数与内容 MD5 一致。
+
+本轮修复了迁移脚本在批事务外使用已关闭连接写进度表的缺陷；集成用例中遗留的 SQLite 构造
+（运行时已只允许 PostgreSQL）已改为纯 PG 断言。集群故障演练与真实生产 SQLite 快照切换尚未执行。
 
 ## 运行边界
 
@@ -68,7 +85,7 @@ Bot 固定初始 2 副本，HPA 2–6，滚动发布 `maxUnavailable=1,maxSurge=
 
 ## 旧 SQLite 搬迁
 
-以下是待执行操作，不是本轮执行记录。
+以下为生产切换操作步骤；2026-12-18 仅以构造的旧结构快照完成本地演练，真实生产快照尚未执行。
 
 1. 停止全部旧 Bot 实例、平台轮询、Cron 和插件写入。先用旧系统完成历史会话 schema 升级，再冻结 SQLite；搬迁工具拒绝未升级的非空旧表。
 2. 保存 SQLite 数据库及 WAL/SHM 的一致快照、插件/配置/附件/FAISS 文件，保留旧 RWO 卷。将快照与共享文件复制到新 RWX 卷；原 SQLite 作为只读回滚来源。
@@ -90,12 +107,19 @@ Bot 固定初始 2 副本，HPA 2–6，滚动发布 `maxUnavailable=1,maxSurge=
 5. 在两副本 staging 中对账会话、偏好、按钮、知识库、卡片、定时任务及平台配置。按三镜像发布链路切换到 PG，并保持旧 SQLite 不可写。
 6. 发生回滚时先停止新消费者。PG 已产生的新数据不能通过直接切回旧 SQLite 保留；必须先备份 PG/RWX 并完成数据恢复或反向对账，避免两个真相源同时写入。
 
-## 待执行验收
+## 验收清单
 
-- SQLite 原有回归，以及 `tests/test_ha_storage.py`。
-- 独立 PG/Redis 下设置 `LKM_BOT_TEST_DATABASE_URL`、`LKM_BOT_TEST_REDIS_URL` 并声明 `LKM_BOT_HA=true`，执行 `tests/integration/test_bot_ha.py`；覆盖竞争选主、失租清理、Redis 丢失占位、共享限流、方言读写、会话恢复、跨实例响应、Cron 去重。
-- 根部署合同、三镜像 bundle、迁移屏障、文档链接、清单渲染与镜像构建。
-- 真实迁移 dry-run、全量导入、断点续跑、冲突拒绝和两端计数/校验和对账。
-- 逐项演练 Bot Pod/节点故障、PG 主库切换、Redis 主从切换与网络分区、旧 leader 长时间暂停、RWX 故障、滚动发布、WS 重连与平台重复投递；记录中断时间、重复/未知结果和恢复过程。
+已在本机执行（2026-12-18）：
+
+- [x] SQLite 搬迁/校验相关回归，以及 `tests/test_ha_storage.py`。
+- [x] 独立 PG/Redis 下设置 `LKM_BOT_TEST_DATABASE_URL`、`LKM_BOT_TEST_REDIS_URL` 并声明 `LKM_BOT_HA=true`，执行 `tests/integration/test_bot_ha.py`；覆盖竞争选主、失租清理、Redis 丢失占位、共享限流、PG 读写、会话恢复、跨实例响应、Cron 去重、断点续跑和冲突拒绝。
+- [x] 根部署合同、三镜像 bundle、迁移屏障、文档链接与四套 overlay 离线渲染（根 `tests/` 218 passed）。
+- [x] 旧结构 fixture 的迁移 dry-run、全量导入、断点续跑、冲突拒绝和两端计数/校验和对账；以及 PG 逻辑备份恢复到新库。
+
+仍需在真实 ≥3 节点集群或生产快照上执行：
+
+- [ ] 镜像构建与推送、三镜像 bundle 实际发布和滚动门禁。
+- [ ] 真实生产 SQLite 快照的迁移演练与生产切换对账。
+- [ ] 逐项演练 Bot Pod/节点故障、PG 主库切换、Redis 主从切换与网络分区、旧 leader 长时间暂停、RWX 故障、滚动发布、WS 重连与平台重复投递；记录中断时间、重复/未知结果和恢复过程（步骤见 [HA 演练手册](./HA_DRILL_RUNBOOK.md)）。
 
 只有上述验收和切换记录完成后，才能将 Bot 标记为已纳入生产高可用 SLA。

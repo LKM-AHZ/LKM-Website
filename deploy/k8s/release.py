@@ -438,6 +438,155 @@ def ensure_chat(docs: list[dict], *, overlay: str) -> None:
             raise RuntimeError(f"Chat requires {key} with at least 32 characters")
 
 
+#: 站点身份里出现这些片段，说明 overlay 还停在「示例 / 本地」阶段。
+#: 与应用侧 `Settings._assert_site_identity_configured` 同一份判据：占位域名不会让
+#: 发布失败，只会让 Passkey / OAuth / 预签名 URL 在真实用户面前静默失效。
+SITE_PLACEHOLDER_MARKERS = (
+    "localhost",
+    "127.0.0.1",
+    "example",
+    "change-me",
+    "changeme",
+    "your-",
+    "placeholder",
+)
+
+#: overlay 里必须与网关域名自洽的站点身份键（值里带 host）。
+SITE_IDENTITY_KEYS = (
+    "LKM_RP_ID",
+    "LKM_ORIGIN",
+    "LKM_GITHUB_REDIRECT_URI",
+    "LKM_FRONTEND_CALLBACK",
+    "LKM_S3_PUBLIC_ENDPOINT_URL",
+    "LKM_LIVEKIT_PUBLIC_URL",
+)
+
+
+def _host_of(value: str) -> str:
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = "//" + raw
+    try:
+        return (urlsplit(raw).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _is_placeholder_site(value: str) -> bool:
+    raw = (value or "").strip().lower()
+    if not raw:
+        return True
+    probe = _host_of(raw) or raw
+    return any(marker in probe for marker in SITE_PLACEHOLDER_MARKERS)
+
+
+def ensure_site_identity(docs: list[dict], *, overlay: str) -> None:
+    """生产 overlay 禁止占位域名，并要求网关域名与站点身份自洽。
+
+    为什么放在发布器：prod overlay 的域名与证书键是 YAML 字面量（`community.example`
+    出现在 gateway-domains / gateway-tls / site-identity 三处共 12 个位置）。改域名漏一处
+    时**没有任何报错**——APISIX 照常起来，只是多一个域名没证书、或 Passkey 的 RP ID 与页面
+    origin 不符。这类故障只在真实用户面前出现，故必须在 apply 之前拦下。
+
+    kind overlay 例外：它本来就是 localhost 验收环境。
+    """
+    if overlay == "kind":
+        return
+
+    gateway = next(
+        (r for r in docs if r["kind"] == "ConfigMap" and r["metadata"]["name"] == "lkm-gateway-config"),
+        None,
+    )
+    app_config = next(
+        (r for r in docs if r["kind"] == "ConfigMap" and r["metadata"]["name"] == "lkm-config"),
+        None,
+    )
+    if gateway is None or app_config is None:
+        raise RuntimeError("缺少 lkm-gateway-config / lkm-config，无法校验站点身份")
+
+    domains_raw = gateway.get("data", {}).get("APISIX_COMMUNITY_DOMAINS", "")
+    domains = [d for d in domains_raw.replace(",", " ").split() if d]
+    if not domains:
+        raise RuntimeError("APISIX_COMMUNITY_DOMAINS 为空，网关将渲染不出任何路由")
+    placeholder_domains = [d for d in domains if _is_placeholder_site(d)]
+    if placeholder_domains:
+        raise RuntimeError(
+            "网关域名仍是占位（生产必须换成真实域名）："
+            f"{', '.join(placeholder_domains)}。"
+            "请修改 deploy/k8s/overlays/prod/gateway-domains.yaml、gateway-tls.yaml 与 site-identity.yaml"
+        )
+
+    data = app_config.get("data", {})
+    placeholder_keys = [
+        key for key in SITE_IDENTITY_KEYS
+        if key in data and _is_placeholder_site(str(data[key]))
+    ]
+    if placeholder_keys:
+        raise RuntimeError(
+            "站点身份仍是占位（生产必须换成真实域名）："
+            f"{', '.join(placeholder_keys)}。"
+            "占位不会阻止发布，但会让 Passkey / OAuth / 回跳 / 预签名 URL 在用户侧静默失败"
+        )
+
+    primary = _host_of(domains[0])
+    for key in SITE_IDENTITY_KEYS:
+        value = str(data.get(key, "")).strip()
+        if not value:
+            continue
+        host = _host_of(value)
+        # RP ID 允许是主域的可注册域后缀（WebAuthn 允许子域共享 RP ID），其余必须同 host。
+        if key == "LKM_RP_ID":
+            if host and primary and not (primary == host or primary.endswith("." + host)):
+                raise RuntimeError(
+                    f"LKM_RP_ID={host!r} 不是网关主域名 {primary!r} 的可注册域后缀，"
+                    "WebAuthn 会拒绝所有 Passkey 注册/登录"
+                )
+        elif host and primary and host != primary:
+            raise RuntimeError(
+                f"{key} 的 host={host!r} 与网关主域名 {primary!r} 不一致（换域名漏改）"
+            )
+
+    # 证书必须覆盖每个网关域名：缺一个域名的表现是该域退回自签占位或空 ssls，
+    # 浏览器直接报证书不受信，而 APISIX 侧不报错。
+    # 判据用 projected 的 **path**（render.sh 实际读取的 `<域名>/fullchain.pem`），
+    # 而非 Secret 键名：手工导入用扁平键 `<域名>_fullchain.pem`，
+    # cert-manager 签发的 Secret 则是 `tls.crt`/`tls.key` 经 items 映射到同一路径。
+    certs = next(
+        (r for r in docs if r["kind"] == "Deployment" and r["metadata"]["name"] == "apisix"),
+        None,
+    )
+    if certs is None:
+        return
+    projected = next(
+        (
+            v for v in certs["spec"]["template"]["spec"].get("volumes", [])
+            if v.get("name") == "certs"
+        ),
+        None,
+    )
+    if projected is None:
+        raise RuntimeError("apisix 未挂载 certs 卷，网关将没有证书可用")
+    sources = projected.get("projected", {}).get("sources", [])
+    secret_names = {s.get("secret", {}).get("name") for s in sources if s.get("secret")}
+    paths: set[str] = set()
+    for source in sources:
+        for item in source.get("secret", {}).get("items", []) or []:
+            paths.add(item.get("path", ""))
+    missing = [
+        d for d in domains
+        if f"{d}/fullchain.pem" not in paths or f"{d}/privkey.pem" not in paths
+    ]
+    if missing:
+        raise RuntimeError(
+            "网关证书卷缺少这些域名的证书路径："
+            f"{', '.join(missing)}（期望 <域名>/fullchain.pem 与 <域名>/privkey.pem，"
+            f"当前 Secret：{sorted(n for n in secret_names if n)}）。"
+            "缺证书时该域会退回自签占位或空 ssls，浏览器报证书不受信而 APISIX 不报错"
+        )
+
+
 def ensure_shared_volume(docs: list[dict]) -> None:
     for desired in docs:
         if desired["kind"] != "PersistentVolumeClaim" or desired["metadata"]["name"] not in {"lkm-backend-data", "lkmbot-shared-data"}:
@@ -620,6 +769,7 @@ def deploy(
         ensure_bot(apps)
         ensure_blog_storage(apps)
         ensure_chat(docs, overlay=overlay)
+        ensure_site_identity(docs, overlay=overlay)
         ensure_shared_volume(docs)
         ensure_autoscalers(apps)
         if overlay == "kind":

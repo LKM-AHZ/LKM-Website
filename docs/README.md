@@ -14,10 +14,11 @@
 | [DEPLOYMENT.md](./DEPLOYMENT.md) | 部署执行者、运维 | Compose 生产架构、配置、上线与回滚、备份与恢复演练、可选组件与告警投递 |
 | [BLOG_POSTGRES.md](./BLOG_POSTGRES.md) | 后端开发、部署执行者 | 博客 PostgreSQL 权威存储、版本冲突与维护窗口升级 |
 | [OPS-CHEATSHEET.md](./OPS-CHEATSHEET.md) | 已部署环境的日常运维 | 常用命令速查；不是首次部署教程 |
+| [HA_DRILL_RUNBOOK.md](./HA_DRILL_RUNBOOK.md) | 运维、发布执行者 | ≥3 节点 HA/迁移/发布演练清单与本机执行记录 |
 | [DEVELOPMENT.md](./DEVELOPMENT.md) | 开发者 | 本地环境、日常命令、测试门禁与排错 |
 | [DOCUMENTATION.md](./DOCUMENTATION.md) | 所有人 | 文档地图、职责边界与权威来源 |
 
-> 索引更新：2026-12-12。已移除的历史评审与借鉴清单可从 Git 历史查阅；当前差距统一维护在开发规划中。
+> 索引更新：2026-12-18。已移除的历史评审与借鉴清单可从 Git 历史查阅；当前差距统一维护在开发规划中。
 
 ## 推荐阅读路径
 

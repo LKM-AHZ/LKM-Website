@@ -5,15 +5,14 @@
 
 ## 当前验证状态
 
-2026-12-11：`overlays/kind`、`overlays/prod`、`overlays/rabbitmq` 均已通过
-`kubectl kustomize` 渲染（重复 `resources` 键已修复）。未连接集群执行 apply；
-HA 档的故障演练仍需在真实 ≥3 节点集群完成。第三方 CRD（Redis Operator、
-RabbitMQ Cluster Operator、KEDA）必须先安装，否则 apply 会报 no matches for kind。
-
-当前代码还包含后续的 Patroni 入口、MinIO 拓扑及备份 TLS、证书轮换、LiveKit Sentinel
-和发布保护改动，后续又补充 worker 排空及退出清理。这些改动及新增 rabbitmq-tls overlay
-均未运行检查或重新渲染，
-上面的历史渲染记录不覆盖当前版本。
+2026-12-18：`overlays/kind`、`overlays/prod`、`overlays/rabbitmq`、`overlays/rabbitmq-tls`
+四套均已用 `kubectl kustomize ... --load-restrictor LoadRestrictionsNone` 离线重新渲染通过。
+根 `tests/` 218 项（发布锁/Job 门禁、三镜像 bundle、RPS、备份/控制器、扩缩、证书轮换等）
+全部通过；Bot 的本地 PostgreSQL + Redis HA 集成与旧库搬迁 CLI 演练见
+[HA 演练手册](../../docs/HA_DRILL_RUNBOOK.md)。**未连接集群执行 apply、未做真实故障注入**；
+HA 档的故障演练（Pod/节点/存储/网络/证书续签）仍需在真实 ≥3 节点集群按该手册逐项执行。
+第三方 CRD（Redis Operator、RabbitMQ Cluster Operator、KEDA、cert-manager）必须先安装，
+否则 apply 会报 no matches for kind。
 
 ## 前置条件
 
@@ -190,7 +189,7 @@ CPU HPA 和九组 KEDA 消费者采用相同的缩容策略：稳定窗口 300 �
 KEDA 使用 `advanced.horizontalPodAutoscalerConfig.behavior` 配置非零副本之间的变化，
 并保持 `restoreToOriginalReplicaCount=false`，不在删除伸缩器时恢复历史初始副本数。
 字段对应 [KEDA 2.18 的 HPA 配置](https://keda.sh/docs/2.18/reference/scaledobject-spec/#horizontalpodautoscalerconfig)。
-本轮交接实现、扩缩清单和回归用例仍未运行验证。
+交接实现、扩缩清单与回归用例已于 2026-12-18 运行通过（根 `tests/` 218 passed）；真实集群的 HPA/KEDA 交接与缩容行为仍待演练。
 
 worker 的 `boot.workers.*` 入口统一处理 TERM/INT，停止接单后等待已接收任务完成。
 排空预算由 `LKM_WORKER_SHUTDOWN_TIMEOUT_S` 控制（默认 120 秒）；Pod 宽限期为 150 秒，
@@ -203,7 +202,7 @@ handler 后才允许关闭连接池。outbox 停止领取新行、完成当前�
 统一退出入口依次清理插件、指标发布、消息连接、ClickHouse、Redis、数据库与追踪。
 排空超时后的取消依赖 handler 配合，超过 Pod 窗口仍由 kubelet 终止。突然断电、
 broker 断连或在确认前中断仍可能重投，handler 和 event_id 账本继续承担幂等责任。
-上述退出流程及新增回归用例尚未执行验证。
+上述退出流程的契约/回归用例已于 2026-12-18 运行通过；真实 Pod 终止排空与 broker 重投仍待集群演练。
 
 发布摘要同时纳入 Deployment/StatefulSet 实际引用的已渲染 ConfigMap 内容，覆盖
 envFrom、单个环境变量、init container、普通卷和 projected 卷。即使镜像及 ConfigMap
@@ -305,7 +304,7 @@ allow_degradation 策略降级，应用侧鉴权和防爆破继续决定是否�
 使用 cert-manager 时不再运行两个手工证书生成器，避免覆盖受管 Secret。
 内部 CA 的引导根可由组件创建；已有内部 PKI 可替换这些 Issuer 配置。
 发行流程为 `python3 deploy/k8s/release.py rabbitmq-tls --bundle /tmp/release-bundle.json --apply`，镜像由发布清单中的 digest 固定。
-此入口未做渲染和集群验证，证书续签及两份网关的实际 TLS serial 均待演练。
+该入口已于 2026-12-18 通过 `kubectl kustomize` 渲染；集群证书续签及两份网关的实际 TLS serial 仍待演练。
 
 LiveKit 生产配置直接使用 [官方 Sentinel 字段](https://github.com/livekit/livekit/blob/master/config-sample.yaml)，
 共享 core Redis，信令经 `wss://community.example` 的 `/rtc` 转发；站点域名变更时同步改
@@ -347,9 +346,8 @@ Pulsar/kind 未配置 RabbitMQ 时可省略该密码，此时不生成 `rabbitmq
 旧集群迁移和密码轮换需要先规划 RabbitMQ 用户更新，再协调更新两个 Secret 与应用 Pod。
 保留 Erlang cookie 和数据卷，避免把删除集群当作凭据修复方式。
 
-本轮新增的根目录 `tests/test_rabbitmq_credentials.py` 和扩展的
-`tests/test_k8s_release.py` 尚未运行。三节点容错、publisher confirm、重连及在途消息
-仍待故障演练。Pulsar 与 RabbitMQ 之间不会自动迁移队列，切换前需停写并排空积压。
+根目录 `tests/test_rabbitmq_credentials.py` 和扩展的 `tests/test_k8s_release.py`
+已于 2026-12-18 运行通过；三节点容错、publisher confirm、重连及在途消息仍待故障演练。Pulsar 与 RabbitMQ 之间不会自动迁移队列，切换前需停写并排空积压。
 
 ### 共享博客仓库与头像
 
@@ -436,8 +434,8 @@ kind 使用单 Redis 和带 selector 的 Service，不部署此控制器。升�
 发布入口会先等待带本项目标签的遗留控制器 Deployment 删除，再提交 selector Service。
 直接 apply 不会自动清理已经移出清单的旧控制器，应使用发布入口。
 
-待执行的回归用例为根目录 `tests/test_redis_master_controller.py` 和
-`tests/test_k8s_release.py`。集群验收还需覆盖杀主、旧主降级、Sentinel 不可达、
+根目录 `tests/test_redis_master_controller.py` 和 `tests/test_k8s_release.py` 已于
+2026-12-18 运行通过。集群验收仍需按演练手册覆盖杀主、旧主降级、Sentinel 不可达、
 API 暂时不可达及恢复，并观察网关连接复用期间的限流行为。
 持久化验收还需覆盖数据 Pod 跨节点重建后恢复 AOF、同套 Pod 的节点分布、
 删除 CR 后 PVC 保留，以及维护时 Operator 生成的 PDB 是否阻止同时驱逐多数 Sentinel。
@@ -568,4 +566,4 @@ python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply
 发布完成意味着初始化、三条迁移、新工作负载和 RPS 采集门禁全部通过；构建/推送成功
 本身不代表已部署。失败可能保留已完成迁移及基础设施变化，重试仍走同一套互斥和门禁。
 归档用于追溯与重发，不会回退数据库；代码回滚须另行确认当前 schema 的兼容性。
-当前新增工作流、指标监听、控制器交接和回归用例均未运行验证。
+工作流契约、指标监听、控制器交接等回归用例已于 2026-12-18 在本地运行通过；工作流真实 CI 运行、镜像构建推送与集群发布仍需在流水线和集群验证。

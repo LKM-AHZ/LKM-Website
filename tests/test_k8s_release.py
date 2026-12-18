@@ -32,6 +32,24 @@ def resources(docs, kind):
     return {r["metadata"]["name"]: r for r in docs if r["kind"] == kind}
 
 
+def with_real_site(docs):
+    """把 overlay 里的占位域名换成真实域名，供走完整 ``deploy()`` 的用例使用。
+
+    仓库里的 prod overlay 刻意保留 ``community.example`` 占位（正式域名上线前才填），
+    而发布器的 ``ensure_site_identity`` 会**在 apply 之前**拒绝任何占位域名——这正是
+    它要防的「占位静默带上线」。因此这些用例必须先换成自洽的真实域名，否则会在
+    站点身份门禁处提前失败，测不到它们各自要验的迁移/扩缩/交接语义。
+
+    换名是整体字符串替换：网关域名、站点身份组、证书键名与挂载路径同源派生，
+    一次替换即保持自洽。
+    """
+    return json.loads(
+        json.dumps(docs)
+        .replace(":latest", ":v1.2.3")
+        .replace("community.example", "lkm.test")
+    )
+
+
 def test_chat_and_cache_configuration_is_usable_in_each_overlay(overlays):
     for overlay, docs in overlays.items():
         local = overlay == "kind"
@@ -687,7 +705,7 @@ def test_rabbitmq_preflight_blocks_before_workload_changes(release, overlays, pr
 def test_fresh_jobs_gate_every_app_rollout(release, overlays):
     cluster = Cluster()
     cluster.jobs = {"migrate-auth": "Complete", "migrate-biz": "Failed"}
-    docs = json.loads(json.dumps(overlays["rabbitmq"]).replace(":latest", ":v1.2.3"))
+    docs = with_real_site(overlays["rabbitmq"])
     with patch.object(release, "kubectl", cluster):
         release.deploy(docs, overlay="rabbitmq")
     events = cluster.events
@@ -720,7 +738,7 @@ def test_kind_retires_legacy_controller_before_selector_service(release, overlay
 
 
 def test_repeat_release_retains_hpa_and_keda_scale_without_writing_replicas(release, overlays):
-    docs = json.loads(json.dumps(overlays["rabbitmq"]).replace(":latest", ":v1.2.3"))
+    docs = with_real_site(overlays["rabbitmq"])
     original = copy.deepcopy(docs)
     cluster = Cluster()
     live_scales = {"backend": 8, "auth": 5, "worker-send": 7}
@@ -747,7 +765,7 @@ def test_repeat_release_retains_hpa_and_keda_scale_without_writing_replicas(rele
 
 
 def test_replica_handoff_conflict_stops_before_application_apply(release, overlays):
-    docs = json.loads(json.dumps(overlays["rabbitmq"]).replace(":latest", ":v1.2.3"))
+    docs = with_real_site(overlays["rabbitmq"])
     cluster = Cluster()
     original = resources(docs, "Deployment")["backend"]
     current = copy.deepcopy(original)
@@ -774,7 +792,7 @@ def test_replica_handoff_conflict_stops_before_application_apply(release, overla
 def test_release_rolls_fixed_name_config_consumers_with_the_same_image(release, overlays):
     from deploy.k8s import readiness
 
-    docs = json.loads(json.dumps(overlays["rabbitmq"]).replace(":latest", ":v1.2.3"))
+    docs = with_real_site(overlays["rabbitmq"])
     before, after = Cluster(), Cluster()
     with patch.object(release, "kubectl", before):
         release.deploy(docs, overlay="rabbitmq")
@@ -1107,3 +1125,62 @@ def test_bot_cutover_refuses_a_running_sqlite_consumer(release, monkeypatch):
         release.ensure_bot(desired)
     current["spec"]["replicas"] = 0
     release.ensure_bot(desired)
+
+
+# ── 站点身份 / 网关证书发布门禁 ────────────────────────────────────────────
+# 守的是「占位域名静默带上线」：prod overlay 的域名与证书键是 YAML 字面量，
+# 改域名漏一处时不报任何错——APISIX 照常起来，只是多一个域名没证书，或 Passkey 的
+# RP ID 与页面 origin 不符。故障只在真实用户面前出现，故必须在 apply 之前拦下。
+
+
+def test_committed_prod_overlay_is_rejected_until_domains_are_real(release, overlays):
+    """仓库里的 prod overlay 刻意保留占位；发布器必须拒绝，而不是放行。"""
+    for overlay in ("prod", "rabbitmq", "rabbitmq-tls"):
+        with pytest.raises(RuntimeError, match="网关域名仍是占位"):
+            release.ensure_site_identity(overlays[overlay], overlay=overlay)
+
+
+def test_kind_overlay_is_exempt_from_site_identity_gate(release, overlays):
+    """kind 本来就是 localhost 验收环境，不能被门禁误杀。"""
+    release.ensure_site_identity(overlays["kind"], overlay="kind")
+
+
+def test_real_domains_with_matching_certificates_pass(release, overlays):
+    docs = with_real_site(overlays["rabbitmq"])
+    release.ensure_site_identity(docs, overlay="rabbitmq")
+
+
+def test_missing_certificate_path_for_a_domain_blocks_release(release, overlays):
+    docs = with_real_site(overlays["rabbitmq"])
+    pod = resources(docs, "Deployment")["apisix"]["spec"]["template"]["spec"]
+    volume = next(v for v in pod["volumes"] if v["name"] == "certs")
+    volume["projected"]["sources"][0]["secret"]["items"] = [
+        i for i in volume["projected"]["sources"][0]["secret"]["items"]
+        if "privkey" not in i["path"]
+    ]
+    with pytest.raises(RuntimeError, match="证书路径"):
+        release.ensure_site_identity(docs, overlay="rabbitmq")
+
+
+def test_rp_id_must_be_registrable_suffix_of_gateway_domain(release, overlays):
+    docs = with_real_site(overlays["rabbitmq"])
+    resources(docs, "ConfigMap")["lkm-config"]["data"]["LKM_RP_ID"] = "old.test"
+    with pytest.raises(RuntimeError, match="可注册域后缀"):
+        release.ensure_site_identity(docs, overlay="rabbitmq")
+
+
+def test_callback_host_drift_blocks_release(release, overlays):
+    """换域名漏改回调：登录成功后会跳到不可达地址。"""
+    docs = with_real_site(overlays["rabbitmq"])
+    resources(docs, "ConfigMap")["lkm-config"]["data"]["LKM_FRONTEND_CALLBACK"] = (
+        "https://old.test/login/success"
+    )
+    with pytest.raises(RuntimeError, match="不一致"):
+        release.ensure_site_identity(docs, overlay="rabbitmq")
+
+
+def test_empty_gateway_domains_blocks_release(release, overlays):
+    docs = with_real_site(overlays["rabbitmq"])
+    resources(docs, "ConfigMap")["lkm-gateway-config"]["data"]["APISIX_COMMUNITY_DOMAINS"] = ""
+    with pytest.raises(RuntimeError, match="为空"):
+        release.ensure_site_identity(docs, overlay="rabbitmq")

@@ -20,7 +20,7 @@ Tasks 1–11 的主体代码、针对性用例及 Task 12 的割接门禁/runboo
 订阅 token 绑定 connection id；Centrifugo HTTP API 使用 X-API-Key；OSS 没有断开 webhook，
 在线状态改用 presence API + join/leave + 有 TTL 的客户端心跳。历史回放只依赖 PG。
 导入器保留实际客户端的 topic:seq id、用户级删除；旧设备 token 在强升级后重注册，旧认证会话不复制。
-Tinode 和旧客户端适配器保留到回滚窗口结束，尚未下线。
+Tinode 服务、旧客户端适配器与旧割接脚本均已移除，不再保留回滚窗口；旧库仅作为只读历史归档。
 
 ## Global Constraints
 

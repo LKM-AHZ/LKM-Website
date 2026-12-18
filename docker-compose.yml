@@ -876,7 +876,19 @@ services:
       # AUTH 进程须持有同一内部缝 token 以校验 backend 的 Bearer（router_read/router_authz
       # 的 _require_internal_token）；不设 URL 避免本进程 snapshot 自打自的回路。
       LKM_AUTH_HTTP_TOKEN: ${LKM_AUTH_HTTP_TOKEN:?生产需设置 LKM_AUTH_HTTP_TOKEN}
+      # 站点自身身份：auth 进程**同样消费**这四项，缺一不可（此前只下发了 RP_ID）：
+      #   LKM_ORIGIN            → Passkey 断言的 expected_origin（service_passkey）
+      #   LKM_FRONTEND_CALLBACK → 找回密码 / 登录成功回跳（router_recovery / router）
+      #   LKM_GITHUB_REDIRECT_URI → GitHub OAuth 换码的 redirect_uri（providers/github）
+      #   LKM_S3_PUBLIC_ENDPOINT_URL → 头像等媒体预签名 URL 的对外 host（storage/factory）
+      # 缺了它们 auth 会静默回落到代码里的 localhost 默认值：Passkey 在真实域名下
+      # 校验必然失败（浏览器只报「操作失败」）、OAuth 回跳到不可达地址、媒体 URL 指向
+      # 内网 host。与 backend 块用**同一组插值**，改域名只需改 .env 一处。
       LKM_RP_ID: ${LKM_RP_ID:-localhost}
+      LKM_ORIGIN: ${LKM_ORIGIN:-http://localhost}
+      LKM_GITHUB_REDIRECT_URI: ${LKM_GITHUB_REDIRECT_URI:-http://localhost/api/v1/auth/oauth/github/callback}
+      LKM_FRONTEND_CALLBACK: ${LKM_FRONTEND_CALLBACK:-http://localhost/login/success}
+      LKM_S3_PUBLIC_ENDPOINT_URL: ${LKM_S3_PUBLIC_ENDPOINT_URL:-http://localhost}
       # 链路追踪：auth 进程独立 service.name 后缀 -auth
       LKM_OTEL_ENABLED: ${LKM_OTEL_ENABLED:-false}
       LKM_OTEL_EXPORTER_OTLP_ENDPOINT: ${LKM_OTEL_EXPORTER_OTLP_ENDPOINT:-}

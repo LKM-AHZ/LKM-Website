@@ -1,16 +1,5 @@
 """检查根仓库 Markdown 的相对链接是否都指向真实存在的文件。
 
-为什么需要它
-    根仓库的文档散落在 README / AGENTS / docs/ / deploy/ 里，互相引用很多。文档搬家
-    （例如把 DEPLOYMENT.md 移进 docs/）时，链接不会跟着改，而 Markdown 渲染器不会报错，
-    只有点开的人才发现 404。这类问题此前靠人工全量扫描才发现，且已经发生过一次
-    （docs/ 迁移后有 24 条断链，其中还有一处漏在子模块文档里）。
-
-检查范围
-    只查**相对路径**链接。`http(s)://`、`mailto:`、纯锚点 `#foo`、绝对路径 `/foo`
-    不属于「仓库内文件」，跳过（外链是否可用需要联网，不放进 CI）。
-    `#fragment` 会被剥掉：本脚本不做标题锚点校验。
-
 用法
     python3 scripts/check_doc_links.py            # 仓库根目录执行
     python3 scripts/check_doc_links.py --verbose  # 打印每条被检查的链接

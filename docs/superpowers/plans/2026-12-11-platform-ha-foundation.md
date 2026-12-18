@@ -68,6 +68,11 @@ RabbitMQ 生产入口用 KEDA 为 backend/auth 组合 CPU 与 RPS，沿用同名
 应用滚动后要求当前全部 Pod 的 up/速率样本覆盖，缺失数据不按零负载放行。
 本轮未运行任何检查、构建、工作流、发布或集群验证；后续验证和故障演练步骤保持待办。
 
+**2026-12-18 本地验证更新**：根 `tests/` 218 项全部通过；`kind`/`prod`/`rabbitmq`/
+`rabbitmq-tls` 四套 overlay 重新离线渲染通过；Bot 在本地独立 PG 16 + Redis 7 上的 HA 集成与
+旧库搬迁 CLI/备份恢复演练通过（见 [HA 演练手册](../../../docs/HA_DRILL_RUNBOOK.md)）。
+仍未连接集群执行 apply、镜像构建/工作流真实运行或任何故障注入，下方验证与演练项继续待办。
+
 - 1 节点档不承诺节点故障容忍；HA 验收只在 ≥3 节点执行。
 - 应用 Pod 固定 `LKM_WEB_WORKERS=1`，用副本扩容。
 - 不用 node-local `local-path` 承载 PG/Redis/RabbitMQ/MinIO。

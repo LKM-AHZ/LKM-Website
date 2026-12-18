@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
 """本地开发网关：按前缀把认证请求转给独立 AUTH 进程。
-
-生产由 APISIX 分流；本地 ``dev.sh`` 没有网关，而客户端只配置一个 LKM 地址，
-``/api/v1/auth/*`` 却只存在于 AUTH(:8001)。本脚本在 ``--listen``（默认 8002）
-上转发：``/api/v1/auth/*`` → AUTH，其余 → backend。
-
 - 仅供本地开发；不做连接复用。
 - ponytail: 不转发 WebSocket 升级，聊天走独立的 Centrifugo/网关通道；需要时再补。
 """

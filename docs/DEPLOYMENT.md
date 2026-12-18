@@ -72,11 +72,11 @@ outbox leader 租约。默认排空预算 `LKM_WORKER_SHUTDOWN_TIMEOUT_S=120` �
 `LKM_WORKER_STOP_GRACE_PERIOD` 默认 `150s`，Kubernetes worker 宽限期同为 150 秒。
 调整排空预算时需同步调整容器宽限期，至少另留 30 秒供事务及连接清理；避免用更短的
 `docker compose stop --timeout` 截断该流程。超时未确认的消息仍可能重投，业务处理保持幂等。
-本轮实现尚未运行检查或退出演练。
+该实现已于 2026-12-18 通过本地契约/回归测试（根 `tests/` 218 passed）；真实 Pod 退出排空演练仍待集群执行，见 [HA 演练手册](./HA_DRILL_RUNBOOK.md)。
 
 Kubernetes 发布入口会将已有 HPA/KEDA 目标的副本数留给扩缩控制器，避免每次发布恢复
 清单初始副本数。旧 apply 记录的字段交接受 UID/资源版本保护；HPA/KEDA 的缩容稳定窗口
-为 300 秒，每分钟最多缩 1 个 Pod。实现及操作边界见 [Kubernetes 扩缩配置](../deploy/k8s/README.md#扩缩配置)，本轮改动尚未验证。
+为 300 秒，每分钟最多缩 1 个 Pod。实现及操作边界见 [Kubernetes 扩缩配置](../deploy/k8s/README.md#扩缩配置)；相关回归已于 2026-12-18 在本地运行通过，真实 HPA/KEDA 交接行为仍待集群演练。
 
 > **Pulsar 的数据语义**：Compose 的 `deploy/pulsar/entrypoint.sh` 每次启动清空数据目录，
 > broker 就绪后重建租户与 `biz/auth/system` namespace，healthcheck 同时检查初始化标记。
@@ -964,7 +964,7 @@ service 的 CI 只检查和构建，不再直接推镜像上线。
 清单文件放在 checkout 外；它用于追溯与同版本重发，数据库仍遵循向前兼容和 expand/contract。
 Bot 另需独立数据库、共享会话密钥和 RWX 存储，详见 [Bot 高可用交付与切换](BOT_HA.md)。
 操作细节见 [应用镜像发布](../deploy/k8s/README.md#双镜像发布清单与-ci)。
-本轮仅写入工作流和实现，尚未运行检查、构建、发布或集群验证。
+2026-12-18 已在本地运行工作流/发布契约回归（根 `tests/` 218 passed）；镜像构建、工作流真实运行、发布与集群验证仍未执行，演练步骤见 [HA 演练手册](./HA_DRILL_RUNBOOK.md)。
 
 ## 数据持久化
 

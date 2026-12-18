@@ -8,15 +8,6 @@
 #   2) 未配置 dev-code 时：只跑 /reg/local 做接口级 smoke，内容路径使用 DEMO_USER。
 #      发帖需要 normal 权限，local 账号不能发帖。
 #
-# **验收对象必须是网关**（评审阻断项 R4）：
-#   直连 backend（:8000）只能证明「进程 + DB + Redis」可用，会整段绕过 APISIX 路由、
-#   `/lkm/` 预签名 Host 改写、CORS、证书与 WS upgrade——而这几处恰好是历史 502 的现场。
-#   因此：
-#     * BASE_URL 未设置时，取 LKM_COMMUNITY_DOMAINS 的首个域名，走 https://<域名>（默认路径）；
-#     * BASE_URL 若指向回环/容器内地址（127.0.0.1、localhost、backend:8000、:8000），
-#       默认**拒绝运行**：它产出的日志不能当作验收证据。仅本地调接口时才用 DEMO_DIRECT=1
-#       显式放行，此时日志会标注「非验收」。
-#
 # 前置（真实服务，建议 dev/预发）：
 #   export LKM_COMMUNITY_DOMAINS=community.example   # 或显式 export BASE_URL=https://<域名>
 #   export DEMO_USER=demo DEMO_PASSWORD=...            # normal 账号（或走路径 1）
@@ -162,7 +153,7 @@ PY
 
 log "LKM 金路径验收"
 log "TARGET: $BASE_URL"
-log "GATEWAY: $GATEWAY"   # 验收要求 yes：no 表示直连后端，日志不能当交付证据（R4）
+log "GATEWAY: $GATEWAY"   # 验收要求 yes：no 表示直连后端，日志不能当交付证据
 log "time(UTC): $STAMP"
 log "要求: DEMO_USER/DEMO_PASSWORD，或 DEMO_REGISTER_EMAIL + AUTH_INTERNAL_TOKEN（后端开 dev-code）"
 

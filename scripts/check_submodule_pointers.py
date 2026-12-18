@@ -1,24 +1,9 @@
 """校验根仓库提交的子模块指针：commit 确实存在于远端，且它在子仓库里的 CI 是绿的。
 
-要解决的问题
-    `LKM-Website` 只做编排，四个应用仓库是独立 Git 仓库。根仓库提交里存的是子模块指针
-    （gitlink SHA），指针本身不携带任何验证信息：
-      1. 子仓库改完忘了 push，根仓库却更新了指针 → 根 CI 检出子模块时才会炸
-         （contracts 工作流里那段重复的错误提示就是在补这个洞）；
-      2. 子仓库 push 了但 CI 是红的，根仓库 PR 依然能合 —— 跨仓检查在 GitHub 上没法
-         互相作为必需检查，不主动查就等于没有。
-
 检查方式
     - **可达性**：GET /repos/{owner}/{repo}/commits/{sha} 是否 200；
     - **CI 结论**：GET /repos/{owner}/{repo}/commits/{sha}/check-runs，任一已完成的
       check run 结论属于失败类即判红。
-
-判定粒度（刻意的）
-    - 已完成且失败 → **退出码 1**（真失败，不能合）；
-    - 只有排队/进行中的 run → 只告警：子仓 CI 常要跑几分钟，刚 push 完就要求「全绿」
-      会把根仓库的检查变成时间竞赛；
-    - 完全没有 check run → 只告警（子仓库未接 CI 时不应拦住 PR）；
-    - API 不可用（网络/限流）→ 告警并跳过，不因基础设施问题拦住 PR。
 
 用法
     python3 scripts/check_submodule_pointers.py

@@ -1,3 +1,6 @@
+# 公网证书：dnsNames 必须与 overlays/prod/gateway-domains.yaml 的
+# APISIX_COMMUNITY_DOMAINS 同步（换域名时一起改，漏改由 release.py 的
+# ensure_site_identity 在 apply 之前拦下）。
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:

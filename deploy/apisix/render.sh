@@ -68,10 +68,34 @@ JWT_COOKIE="${APISIX_JWT_COOKIE:-admin_session}"
 REDIS_MASTER="${APISIX_REDIS_MASTER:-redis}"
 # APISIX_RENDER_ONCE=1 → 只渲染一次后退出（测试用；生产默认常驻循环）
 RENDER_ONCE="${APISIX_RENDER_ONCE:-0}"
+# 严格 TLS：置 1 时缺证书不再自签兜底，直接失败。生产应置 1——
+# 自签占位能骗过 APISIX 启动，但浏览器会报证书不受信，等于把配置错误留到用户侧。
+REQUIRE_TLS="${APISIX_REQUIRE_TLS:-0}"
+case "$REQUIRE_TLS" in
+    0|1) ;;
+    *) echo '[apisix-render] APISIX_REQUIRE_TLS must be 0 or 1' >&2; exit 1 ;;
+esac
 CERT_CHECK_INTERVAL="${APISIX_CERT_CHECK_INTERVAL:-30}"
 case "$CERT_CHECK_INTERVAL" in
     ''|*[!0-9]*|0) echo '[apisix-render] APISIX_CERT_CHECK_INTERVAL must be positive' >&2; exit 1 ;;
 esac
+
+# 域名合法性：空 / 本地回环 / 示例域在严格模式下直接拒绝。
+# 占位域名不会让渲染失败，只会让路由与证书 SNI 指向一个永不解析的 host。
+if [ "$REQUIRE_TLS" = "1" ]; then
+    if [ -z "$COMMUNITY" ]; then
+        echo "[apisix-render] ERROR APISIX_REQUIRE_TLS=1 但 APISIX_COMMUNITY_DOMAINS 为空" >&2
+        exit 1
+    fi
+    for d in $COMMUNITY; do
+        case "$d" in
+            *localhost*|*127.0.0.1*|*example*|*change-me*|*your-*)
+                echo "[apisix-render] ERROR 域名仍是占位：$d（APISIX_REQUIRE_TLS=1 要求真实域名）" >&2
+                exit 1
+                ;;
+        esac
+    done
+fi
 
 # 两个请求体上限会原样落进 YAML 标量，非数字会让整条路由校验失败（APISIX 静默拒载），
 # 故在渲染前先拦住；子路径前缀缺 `/` 会让 proxy-rewrite 正则匹配不到，路由空转而只表现为 404
@@ -136,6 +160,15 @@ ensure_selfsigned() {
     cert="$dir/fullchain.pem"
     key="$dir/privkey.pem"
     if [ ! -f "$cert" ] || [ ! -f "$key" ]; then
+        # 严格模式（APISIX_REQUIRE_TLS=1，生产）：缺证书直接失败，不生成自签占位。
+        # 自签占位能骗过 APISIX 启动，但浏览器会报证书不受信——把「证书没配好」这件事
+        # 从用户侧搬到部署侧，才是这个开关的意义。
+        if [ "$REQUIRE_TLS" = "1" ]; then
+            echo "[apisix-render] ERROR APISIX_REQUIRE_TLS=1 但缺少 $domain 的证书：" >&2
+            echo "[apisix-render]       期望 $cert 与 $key" >&2
+            echo "[apisix-render]       请先签发（见 docs/DEPLOYMENT.md「首次签发 HTTPS 证书」）" >&2
+            return 1
+        fi
         # alpine 基础镜像不含 openssl CLI，按需安装（失败不致命：已有证书时根本不走这里）
         apk add --no-cache openssl >/dev/null 2>&1 || true
         # **只告警不中断**：本函数在顶层被调用（set -e 生效），mkdir/openssl 失败若直接抛出，
@@ -299,7 +332,15 @@ input_fingerprint() {
     done
 }
 
-for d in $DOMAINS; do ensure_selfsigned "$d"; done
+for d in $DOMAINS; do
+    # 严格模式下缺证书是**部署错误**，必须硬失败：自签占位能骗过 APISIX 启动，
+    # 但浏览器会报证书不受信，等于把配置错误留到用户侧。
+    if [ "$REQUIRE_TLS" = "1" ]; then
+        ensure_selfsigned "$d" || exit 1
+    else
+        ensure_selfsigned "$d"
+    fi
+done
 initial_fingerprint=$(input_fingerprint)
 # 先取退出码（`if ! render_once; then rc=$?` 里的 $? 是取反后的状态，会拿到 0）
 render_rc=0
@@ -329,7 +370,8 @@ while :; do
     current=$(input_fingerprint)
     now=$(date +%s)
     if [ "$current" != "$previous" ] || [ "$((now - last_render))" -ge 21600 ]; then
-        for d in $DOMAINS; do ensure_selfsigned "$d"; done
+        # 循环内不硬失败：证书可能在轮换窗口内短暂不可读，保留上一版配置等下一轮重试。
+        for d in $DOMAINS; do ensure_selfsigned "$d" || true; done
         if render_once; then
             previous=$current
             last_render=$now

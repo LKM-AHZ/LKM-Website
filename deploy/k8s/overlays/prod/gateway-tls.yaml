@@ -1,4 +1,13 @@
 # 与 gateway-domains.yaml 使用相同的部署域名，并匹配 lkm-tls 的证书键。
+#
+# ⚠️ 换域名时这里的 4 个键名/路径必须与 gateway-domains.yaml 的
+# APISIX_COMMUNITY_DOMAINS 同步改（键名 `<域名>_fullchain.pem`，路径 `<域名>/fullchain.pem`）。
+# 漏改的表现：该域在网关里退回自签占位或空 ssls → 浏览器报证书不受信，而 APISIX 不报错。
+# deploy/k8s/release.py 的 ensure_site_identity 会在 apply 之前校验
+# 「每个网关域名都有对应证书路径」，漏改会在发布时被直接拦下。
+#
+# 注：若叠加 components/cert-manager（rabbitmq-tls overlay），该组件会覆盖本卷，
+# 改用 cert-manager 签发的 lkm-community-tls（tls.crt / tls.key 映射到同样的路径）。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
