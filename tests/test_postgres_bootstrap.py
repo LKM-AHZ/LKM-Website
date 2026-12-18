@@ -11,6 +11,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "deploy/k8s/postgres"
 
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="bash 引导脚本仅面向 Linux"
+)
+
 
 def test_kind_disables_strict_sync_without_mutating_production_template():
     spec = importlib.util.spec_from_file_location("postgres_start", SCRIPTS / "start.py")

@@ -1,6 +1,7 @@
 """The backup supervisor bounds shutdown and cleans up partial startup."""
 
 import importlib.util
+import os
 import signal
 import subprocess
 from pathlib import Path
@@ -9,6 +10,10 @@ from types import SimpleNamespace
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "deploy/k8s/postgres"
+
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="依赖 POSIX 进程组信号语义"
+)
 
 
 @pytest.fixture

@@ -78,6 +78,7 @@ def test_invalid_credentials_emit_no_partial_secret():
     assert "secret-with-#" not in result.stderr
 
 
+@pytest.mark.skipif(os.name == "nt", reason="gen-secret.sh 仅面向 Linux")
 @pytest.mark.parametrize("conflict", [False, True])
 def test_shell_generator_preserves_credential_agreement(tmp_path, conflict):
     env_file = tmp_path / "empty.env"

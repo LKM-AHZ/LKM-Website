@@ -3,6 +3,7 @@
 import copy
 import base64
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +16,10 @@ from deploy.k8s.autoscaling import LAST_APPLIED
 
 ROOT = Path(__file__).resolve().parents[1]
 K8S = ROOT / "deploy/k8s"
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("kubectl") is None, reason="需要 kubectl kustomize"
+)
 
 
 @pytest.fixture(scope="module")

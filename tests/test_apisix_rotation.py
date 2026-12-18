@@ -11,6 +11,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="render.sh 与 POSIX 进程组仅面向 Linux"
+)
+
 
 def test_certificate_projection_change_updates_running_gateway_renderer(tmp_path):
     for version in ("one", "two"):
