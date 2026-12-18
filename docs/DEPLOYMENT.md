@@ -1070,3 +1070,8 @@ Kubernetes 使用已有 `envFrom` 的 ConfigMap/Secret 配置上述变量；发�
 使用 Alembic 的部署须在启动新版本前执行业务链 `alembic upgrade head`。
 未保存偏好的账号默认开启全部来源和事件，保存后按账号隔离；帖子通知由
 `worker-notify` 消费事务 outbox 投递，需运行 outbox relay 及 notify worker。
+
+第三轮功能升级还需要将业务库迁移至 `0008_post_embeddings`、AUTH 库迁移至
+`0003_oauth_grant_type`（各自 `upgrade head`）。建议随后运行
+`uv run python -m scripts.backfill_contribution_achievements` 补齐历史成就记录。
+精选奖励、语义模型服务和年度日历覆盖配置见[后端功能说明](BACKEND_FEATURES.md)。

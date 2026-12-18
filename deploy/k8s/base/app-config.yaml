@@ -96,6 +96,14 @@ data:
   # 站内检索（B2）：默认 pg（零外部依赖）。启用 infra/search.yaml 的引擎时改这里的
   # LKM_SEARCH_ENGINE 并把对应 StatefulSet 副本数改 1（引擎不可用时读路径回落 PG）。
   LKM_SEARCH_ENGINE: "pg"
+  LKM_FEATURED_POST_REWARD: "20"
+  LKM_SEMANTIC_EMBEDDING_URL: ""
+  LKM_SEMANTIC_EMBEDDING_MODEL: ""
+  # Optional API key belongs in app-secrets, not this ConfigMap.
+  LKM_SEMANTIC_SIMILARITY_THRESHOLD: "0.25"
+  LKM_FEED_HOT_WINDOW_DAYS: "30"
+  # Mount the override JSON into backend and set its container path here.
+  LKM_NOTABLE_CALENDAR_PATH: ""
   # 后台「机器人」原生页（BFF）：backend 以 API Key 读 LKM-bot OpenAPI v1。
   # 留空 = 原生概览降级为「未接入」，iframe 面板与换票链路不受影响。
   LKM_BOT_API_BASE_URL: ""
