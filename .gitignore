@@ -26,6 +26,9 @@ __pycache__
 # RS256/JWKS 密钥
 deploy/jwt/keys/
 
+# 推送凭据（FCM service account / APNs 私钥）
+deploy/chat-push/
+
 # APISIX 网关配置的渲染产物（apisix-render 运行时写入，由宿主 bind 挂给 apisix）
 deploy/apisix/rendered/
 

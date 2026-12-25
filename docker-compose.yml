@@ -892,6 +892,14 @@ services:
       LKM_GITHUB_REDIRECT_URI: ${LKM_GITHUB_REDIRECT_URI:-http://localhost/api/v1/auth/oauth/github/callback}
       LKM_FRONTEND_CALLBACK: ${LKM_FRONTEND_CALLBACK:-http://localhost/login/success}
       LKM_S3_PUBLIC_ENDPOINT_URL: ${LKM_S3_PUBLIC_ENDPOINT_URL:-http://localhost}
+      # 对象存储(MinIO)：头像等媒体写入走 S3 后端；缺这组会落回 local 相对路径
+      # files_store，容器内 cwd 属 root，uid 10001 写盘直接 Permission denied。
+      LKM_STORAGE_BACKEND: s3
+      LKM_S3_ENDPOINT_URL: http://minio:9000
+      LKM_S3_BUCKET: ${LKM_S3_BUCKET:-lkm}
+      LKM_S3_PREFIX: ${LKM_S3_PREFIX:-files}
+      LKM_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-lkmadmin}
+      LKM_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?生产需设置 MINIO_ROOT_PASSWORD}
       # 链路追踪：auth 进程独立 service.name 后缀 -auth
       LKM_OTEL_ENABLED: ${LKM_OTEL_ENABLED:-false}
       LKM_OTEL_EXPORTER_OTLP_ENDPOINT: ${LKM_OTEL_EXPORTER_OTLP_ENDPOINT:-}
