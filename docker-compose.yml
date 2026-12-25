@@ -648,6 +648,9 @@ services:
       clamav:
         condition: service_started
     environment:
+      # 聊天 REST（subscription-token / presence heartbeat / 发送）需调用 Centrifugo HTTP API，
+      # 与 auth/worker 共用同一组锚点变量；漏注入会让订阅 token 503、心跳 500。
+      <<: *chat-env
       LKM_ENV: production
       # 公网 Host 白名单：生产必填（缺则进程装配期 fail-fast）。内网服务名/回环
       # 必须列入，否则容器 healthcheck 直连 127.0.0.1 会被 TrustedHost 判 400 。
@@ -1194,6 +1197,9 @@ services:
       LKM_HUAWEI_PUSH_PRIVATE_KEY: ${LKM_HUAWEI_PUSH_PRIVATE_KEY:-}
       LKM_HUAWEI_PUSH_CATEGORY: ${LKM_HUAWEI_PUSH_CATEGORY:-SUBSCRIPTION}
       LKM_HUAWEI_PUSH_TEST_MESSAGE: ${LKM_HUAWEI_PUSH_TEST_MESSAGE:-false}
+    volumes:
+      # 推送凭据目录（FCM service account / APNs 私钥）；.env 中填容器内路径。
+      - ./deploy/chat-push:/etc/lkm/chat-push:ro
     restart: ${LKM_RESTART_POLICY:-no}
     networks:
       - lkm
