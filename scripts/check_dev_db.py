@@ -68,7 +68,7 @@ def main() -> int:
             "[lkm:hint]   3. 使用本地开发库时（Linux/macOS）运行：./scripts/start_dev_db.sh",
             file=sys.stderr,
         )
-        print("[lkm:hint] 详见 docs/DEVELOPMENT.md", file=sys.stderr)
+        print("[lkm:hint] 详见 docs/development/DEVELOPMENT.md", file=sys.stderr)
         return 1
     print("[lkm] PostgreSQL 业务库与认证库均可连接")
     return 0

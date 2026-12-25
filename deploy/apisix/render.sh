@@ -166,7 +166,7 @@ ensure_selfsigned() {
         if [ "$REQUIRE_TLS" = "1" ]; then
             echo "[apisix-render] ERROR APISIX_REQUIRE_TLS=1 但缺少 $domain 的证书：" >&2
             echo "[apisix-render]       期望 $cert 与 $key" >&2
-            echo "[apisix-render]       请先签发（见 docs/DEPLOYMENT.md「首次签发 HTTPS 证书」）" >&2
+            echo "[apisix-render]       请先签发（见 docs/deployment/DEPLOYMENT.md「首次签发 HTTPS 证书」）" >&2
             return 1
         fi
         # alpine 基础镜像不含 openssl CLI，按需安装（失败不致命：已有证书时根本不走这里）

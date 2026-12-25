@@ -1,5 +1,5 @@
 # Shared PostgreSQL/Redis bot deployment; requires provisioned credentials and RWX.
-# Existing SQLite/RWO installations must follow docs/BOT_HA.md before enabling it.
+# Existing SQLite/RWO installations must follow docs/operations/BOT_HA.md before enabling it.
 apiVersion: v1
 kind: Service
 metadata:

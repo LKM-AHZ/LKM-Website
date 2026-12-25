@@ -6,7 +6,7 @@
 # 注意 `kubectl apply -k` **不接受**该标志（只有 `kubectl kustomize` 接受），
 # 部署由 release.py 统一渲染，分阶段提交依赖、迁移和应用。
 #
-#   python3 deploy/k8s/release.py kind --apply
+#   python3 tools/k8s/release.py kind --apply
 #   kustomize build deploy/k8s/base --load-restrictor LoadRestrictionsNone
 #
 # 这样做是为了**不留第二份副本**：路由模板、initdb 脚本、CH DDL、OTel 配置都只有一份，
@@ -18,7 +18,7 @@ namespace: lkm
 
 resources:
   - namespace.yaml
-  # 应用层配置（非敏感）；敏感项由 deploy/k8s/gen-secret.sh 生成的 Secret 注入
+  # 应用层配置（非敏感）；敏感项由 tools/k8s/gen-secret.sh 生成的 Secret 注入
   - app-config.yaml
   - gateway/config.yaml
   # 有状态中间件
@@ -61,16 +61,16 @@ configMapGenerator:
   - name: minio-backup-proxy
     files:
       - ../minio/default.conf
-      - ../minio/reload.sh
+      - ../../../tools/k8s/minio/reload.sh
   - name: postgres-bootstrap
     files:
       - ../postgres/patroni.yaml
-      - ../postgres/start.py
-      - ../postgres/post_bootstrap.sh
+      - ../../../tools/k8s/postgres/start.py
+      - ../../../tools/k8s/postgres/post_bootstrap.sh
       - 04-bot-db.sh=../../initdb/04-bot-db.sh
-      - ../postgres/backup.sh
-      - ../postgres/backup_state.py
-      - ../postgres/backup_server.py
+      - ../../../tools/k8s/postgres/backup.sh
+      - ../../../tools/k8s/postgres/backup_state.py
+      - ../../../tools/k8s/postgres/backup_server.py
   # PostgreSQL 首启初始化脚本（建 AUTH 独立库 lkm_auth、建 timescaledb 扩展）
   # —— 与 compose 挂的是同一批文件
   - name: postgres-initdb

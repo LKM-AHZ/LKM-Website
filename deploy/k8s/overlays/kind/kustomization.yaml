@@ -1,7 +1,7 @@
 # kind（本地单节点集群）验收 overlay。
 #
-# 本地首次部署用 sh deploy/k8s/overlays/kind/setup.sh。
-# 已有命名空间和 Secret 时用 python3 deploy/k8s/release.py kind --apply。
+# 本地首次部署用 sh tools/k8s/overlays/kind/setup.sh。
+# 已有命名空间和 Secret 时用 python3 tools/k8s/release.py kind --apply。
 # kind 以 NodePort 暴露网关，使用单 Redis、单 PostgreSQL 和 RWO 卷。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

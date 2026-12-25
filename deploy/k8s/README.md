@@ -1,7 +1,9 @@
 # LKM Kubernetes 部署（Kustomize）
 
-> 配置核对：2026-12-11。清单首先用于 kind 单节点验证；生产需处理下面的存储、
-> 消息持久化、证书及组件差异。基础配置与密钥说明见 [部署手册](../../docs/DEPLOYMENT.md)。
+> 配置核对：2026-12-25。本目录只放 Kustomize 清单与配置；发布、密钥生成、备份等可执行脚本
+> 统一在 [tools/k8s/](../../tools/README.md)，清单通过相对路径引用同一份脚本。
+> 清单首先用于 kind 单节点验证；生产需处理下面的存储、消息持久化、证书及组件差异。
+> 基础配置与密钥说明见 [部署手册](../../docs/deployment/DEPLOYMENT.md)。
 
 ## 当前验证状态
 
@@ -9,7 +11,7 @@
 四套均已用 `kubectl kustomize ... --load-restrictor LoadRestrictionsNone` 离线重新渲染通过。
 根 `tests/` 218 项（发布锁/Job 门禁、三镜像 bundle、RPS、备份/控制器、扩缩、证书轮换等）
 全部通过；Bot 的本地 PostgreSQL + Redis HA 集成与旧库搬迁 CLI 演练见
-[HA 演练手册](../../docs/HA_DRILL_RUNBOOK.md)。**未连接集群执行 apply、未做真实故障注入**；
+[HA 演练手册](../../docs/operations/HA_DRILL_RUNBOOK.md)。**未连接集群执行 apply、未做真实故障注入**；
 HA 档的故障演练（Pod/节点/存储/网络/证书续签）仍需在真实 ≥3 节点集群按该手册逐项执行。
 第三方 CRD（Redis Operator、RabbitMQ Cluster Operator、KEDA、cert-manager）必须先安装，
 否则 apply 会报 no matches for kind。
@@ -50,16 +52,16 @@ kubectl kustomize deploy/k8s/overlays/kind --load-restrictor LoadRestrictionsNon
 
 ## 部署顺序
 
-本地 kind 可直接运行 `sh deploy/k8s/overlays/kind/setup.sh`。脚本将资源写入
+本地 kind 可直接运行 `sh tools/k8s/overlays/kind/setup.sh`。脚本将资源写入
 `kind-$CLUSTER`，并调用与生产相同的发布入口。手工部署先确认 kubectl 上下文，
 再创建命名空间、Secret 和证书。以下自签证书仅供本地使用。
 
 ```sh
 kubectl apply -f deploy/k8s/base/namespace.yaml
-sh deploy/k8s/gen-secret.sh | kubectl apply -f -
-sh deploy/k8s/gen-tls.sh | kubectl apply -f -
-sh deploy/k8s/gen-backup-tls.sh | kubectl apply -f -
-python3 deploy/k8s/release.py kind --apply
+sh tools/k8s/gen-secret.sh | kubectl apply -f -
+sh tools/k8s/gen-tls.sh | kubectl apply -f -
+sh tools/k8s/gen-backup-tls.sh | kubectl apply -f -
+python3 tools/k8s/release.py kind --apply
 ```
 
 `gen-tls.sh` 默认生成自签证书，只用于验证；生产按脚本的键名导入正式证书。
@@ -76,9 +78,9 @@ kind 使用单 Redis 和 RWO，不含第三方 CR。
 
 ```sh
 # 只预览分组和迁移镜像，不访问集群
-python3 deploy/k8s/release.py rabbitmq
+python3 tools/k8s/release.py rabbitmq
 # 确认目标集群、密钥、镜像版本及兼容性后发布
-python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply
+python3 tools/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply
 ```
 
 1. 脚本在 `lkm` 命名空间创建 `lkm-release-lock` ConfigMap，防止两个发布同时执行。
@@ -118,7 +120,7 @@ HPA/KEDA 管理的应用可按当前副本目标判定，但不能因被缩到 0
 可用只读入口查看故障现场，无需先渲染 overlay，也不会创建锁、删除 Job 或输出 Secret。
 
 ```sh
-python3 deploy/k8s/release.py rabbitmq --status
+python3 tools/k8s/release.py rabbitmq --status
 ```
 
 报告包括固定的 kube context、锁 owner/UID/resourceVersion/阶段/主机/进程，以及三个
@@ -225,7 +227,7 @@ set -o pipefail
 lkm_env_file=$(mktemp)
 trap 'rm -f "$lkm_env_file"' EXIT
 infisical run --env=prod -- sh deploy/infisical/check-env.sh \
-  env ENV_FILE="$lkm_env_file" sh deploy/k8s/gen-secret.sh | kubectl apply -f -
+  env ENV_FILE="$lkm_env_file" sh tools/k8s/gen-secret.sh | kubectl apply -f -
 ```
 
 生产注入仍需可读取的 RS256 PEM 文件；可用 `JWT_PRIVATE_KEY_PATH` / `JWT_PUBLIC_KEY_PATH`
@@ -303,7 +305,7 @@ allow_degradation 策略降级，应用侧鉴权和防爆破继续决定是否�
 
 使用 cert-manager 时不再运行两个手工证书生成器，避免覆盖受管 Secret。
 内部 CA 的引导根可由组件创建；已有内部 PKI 可替换这些 Issuer 配置。
-发行流程为 `python3 deploy/k8s/release.py rabbitmq-tls --bundle /tmp/release-bundle.json --apply`，镜像由发布清单中的 digest 固定。
+发行流程为 `python3 tools/k8s/release.py rabbitmq-tls --bundle /tmp/release-bundle.json --apply`，镜像由发布清单中的 digest 固定。
 该入口已于 2026-12-18 通过 `kubectl kustomize` 渲染；集群证书续签及两份网关的实际 TLS serial 仍待演练。
 
 LiveKit 生产配置直接使用 [官方 Sentinel 字段](https://github.com/livekit/livekit/blob/master/config-sample.yaml)，
@@ -537,25 +539,25 @@ PV reclaim policy 影响。卸载前完成备份，不应将此命令当作无�
 ## 双镜像发布清单与 CI
 
 该发布链路现已扩展为 service/auth/bot 三镜像，保留原章节链接。Bot 数据搬迁、共享配置、
-插件恢复接口和待执行验收见 [Bot 高可用交付](../../docs/BOT_HA.md)。
+插件恢复接口和待执行验收见 [Bot 高可用交付](../../docs/operations/BOT_HA.md)。
 
 根仓库的手动 `Platform release` 工作流负责生产交付，限主分支和 RabbitMQ HA 入口。
 根契约门禁和 service/auth/bot 固定 gitlink 的源码/schema 测试通过后，才进入 production
 环境构建三个独立镜像并调用本目录的发布器。CI 发布并发不取消已运行的实例，集群内仍
 由 owner/UID 发布锁互斥。service 的旧镜像更新旁路已移除。
 
-发布所需仓库变量及环境 Secret 见 [部署手册](../../docs/DEPLOYMENT.md#后端-ci-生产部署)。
+发布所需仓库变量及环境 Secret 见 [部署手册](../../docs/deployment/DEPLOYMENT.md#后端-ci-生产部署)。
 当前清单为 schema_version 2，记录根/service/auth/bot 提交、overlay 及三个完整镜像 digest，不包含
 凭据。生成、预览和发布示例（仅为操作说明，本轮未执行）：
 
 ```sh
-python3 deploy/k8s/release_bundle.py --overlay rabbitmq \
+python3 tools/k8s/release_bundle.py --overlay rabbitmq \
   --service-image 'registry.example/lkm-service@sha256:<64位摘要>' \
   --auth-image 'registry.example/lkm-auth@sha256:<64位摘要>' \
   --bot-image 'registry.example/lkm-bot@sha256:<64位摘要>' \
   --output /tmp/release-bundle.json
-python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json
-python3 deploy/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply
+python3 tools/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json
+python3 tools/k8s/release.py rabbitmq --bundle /tmp/release-bundle.json --apply
 ```
 
 先检出选定根提交和对应子模块。生成与消费清单时均核对 gitlink 与实际 HEAD，并拒绝

@@ -195,7 +195,7 @@ jobs:
           printf 'auth=%s\n' "$(git -C LKM-auth rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           printf 'bot=%s\n' "$(git -C LKM-bot rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Install the pinned cluster client
-        run: bash deploy/k8s/ci/install-kubectl.sh
+        run: bash tools/k8s/ci/install-kubectl.sh
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to the image registry
@@ -242,7 +242,7 @@ jobs:
           AUTH_DIGEST: ${{ steps.auth.outputs.digest }}
           BOT_DIGEST: ${{ steps.bot.outputs.digest }}
         run: |
-          python3 deploy/k8s/release_bundle.py --overlay "$OVERLAY" \
+          python3 tools/k8s/release_bundle.py --overlay "$OVERLAY" \
             --service-image "$SERVICE_IMAGE@$SERVICE_DIGEST" \
             --auth-image "$AUTH_IMAGE@$AUTH_DIGEST" \
             --bot-image "$BOT_IMAGE@$BOT_DIGEST" \
@@ -261,7 +261,7 @@ jobs:
           printf 'LKM_KUBE_CONTEXT=%s\n' "$RELEASE_CONTEXT" >> "$GITHUB_ENV"
       - name: Release through initialization and all migration gates
         run: |
-          uv run --no-project --with 'PyYAML==6.0.2' python deploy/k8s/release.py \
+          uv run --no-project --with 'PyYAML==6.0.2' python tools/k8s/release.py \
             "$OVERLAY" --bundle "$RUNNER_TEMP/release-bundle.json" --apply
       - name: Archive the non-secret release identity
         if: always()

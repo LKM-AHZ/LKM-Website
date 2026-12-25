@@ -9,7 +9,7 @@
 # 与 compose 的 livekit 服务同构，共用 deploy/livekit/livekit.yaml 配置文件。
 # 启用前：
 #   1. 在 .env 配 LKM_LIVEKIT_API_KEY / LKM_LIVEKIT_API_SECRET（≥32 字符）并重新
-#      `sh deploy/k8s/gen-secret.sh | kubectl apply -f -`（新键 LIVEKIT_KEYS）；
+#      `sh tools/k8s/gen-secret.sh | kubectl apply -f -`（新键 LIVEKIT_KEYS）；
 #   2. prod/rabbitmq 已设置 2 副本，kind 保持关闭；
 #   3. 覆盖 LKM_LIVEKIT_PUBLIC_URL（base 是 ws://localhost:7880，生产应为 wss://域名）；
 #   4. 信令经 APISIX /rtc，媒体直达节点 7881/tcp 与 7882/udp；按现场放行防火墙。

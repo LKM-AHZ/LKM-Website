@@ -26,7 +26,7 @@ env \
     JWT_PRIVATE_KEY_PATH="$tmp/private.pem" \
     ENV_FILE="$tmp/local.env" \
     sh "$root/deploy/infisical/check-env.sh" \
-    sh "$root/deploy/k8s/gen-secret.sh" > "$tmp/secret.yaml"
+    sh "$root/tools/k8s/gen-secret.sh" > "$tmp/secret.yaml"
 
 grep -Fq 'POSTGRES_PASSWORD: "from-infisical"' "$tmp/secret.yaml"
 grep -Fq 'LKM_S3_SECRET_KEY: "minio-test"' "$tmp/secret.yaml"

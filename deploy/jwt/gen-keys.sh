@@ -85,6 +85,6 @@ cat <<EOF
      网关侧由 apisix-render 把公钥渲染进消费者。
 
 k8s：
-  NAMESPACE=lkm sh deploy/k8s/gen-secret.sh | kubectl apply -f -
+  NAMESPACE=lkm sh tools/k8s/gen-secret.sh | kubectl apply -f -
   （gen-secret.sh 会读同一对 PEM 并并入 lkm-secrets，各 Pod 以卷挂载取用）
 EOF

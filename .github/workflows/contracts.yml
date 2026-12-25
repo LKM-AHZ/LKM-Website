@@ -60,7 +60,7 @@ jobs:
           echo "--- 相对 $base 的变更 ---"
           echo "$changed"
           # 清单来自 tests/deploy 实际读取的资产：compose、deploy/、.env.example、
-          # .gitignore、`docs/`（恢复演练断言会读 docs/DEPLOYMENT.md 的正文）、
+          # .gitignore、`docs/`（恢复演练断言会读 docs/deployment/DEPLOYMENT.md 的正文）、
           # tools/（backup.py）、scripts/，以及会改变被测内容的子模块指针。
           # `DEPLOYMENT.md` 单独保留：文档若被移回根目录也能触发（多跑一次的代价可忽略）。
           if echo "$changed" | grep -qE '^(docker-compose\.yml|\.env\.example|\.gitignore|DEPLOYMENT\.md|docs/|deploy/|tools/|scripts/|tests/|LKM-service|LKM-bot|LKM-auth|\.github/workflows/(contracts|release)\.yml)'; then
@@ -95,7 +95,7 @@ jobs:
 
       - name: 安装固定版本 kubectl 供离线渲染
         if: steps.changed.outputs.run == 'true'
-        run: bash deploy/k8s/ci/install-kubectl.sh
+        run: bash tools/k8s/ci/install-kubectl.sh
 
       - name: 验证 K8s 发布与基础设施部署契约（离线）
         if: steps.changed.outputs.run == 'true'

@@ -1,17 +1,22 @@
+# 编辑工具与本地状态
 .claude
 .codex
+.vscode
 .workbuddy
+.superpowers
+.obsidian
+.aws
+.agents
+reference
+
+# 本地开发运行环境与密钥
 .env
 .env.*
 !.env.example
 .dev/
-reference
-.obsidian
-.codex
-.vscode
-.ruff_cache
-.aws
-.agents
+.tmp/
+.pytest_cache/
+.ruff_cache/
 __pycache__
 
 # 子项目以 git submodule 形式跟踪

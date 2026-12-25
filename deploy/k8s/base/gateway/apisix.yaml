@@ -12,7 +12,7 @@
 #     `<svc>.<ns>.svc.cluster.local`，不能像 compose 那样只写 `backend`。
 #  3) 证书：compose 里 certbot 往共享卷写文件；k8s 改由 Secret `lkm-tls` 提供，
 #     经 projected volume 还原成 render.sh 期望的 `<域名>/fullchain.pem` 目录结构。
-#     签发/续期在集群外或由 cert-manager 负责，见 deploy/k8s/gen-tls.sh 与 README。
+#     签发/续期在集群外或由 cert-manager 负责，见 tools/k8s/gen-tls.sh 与 README。
 apiVersion: v1
 kind: Service
 metadata:

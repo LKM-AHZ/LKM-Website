@@ -1,5 +1,5 @@
 # 生产站点身份：后端「自己的身份」类配置 + 对外地址。
-# 这些**不**由网关的域名变量派生（见 docs/DEPLOYMENT.md「换域名」一节）：
+# 这些**不**由网关的域名变量派生（见 docs/deployment/DEPLOYMENT.md「换域名」一节）：
 # WebAuthn 的 RP_ID/Origin、GitHub OAuth 回调、前端回跳、S3 预签名 URL 的对外 host。
 #
 # ⚠️ 换域名时这几项必须与 LKM_COMMUNITY_DOMAINS 一起改，漏改的表现是：
@@ -7,7 +7,7 @@
 #   - 预签名 host 不符 → 上传报 403 SignatureDoesNotMatch
 #
 # 这些占位**不会**让发布失败，但会让故障只在真实用户面前出现。发布器
-# （deploy/k8s/release.py 的 ensure_site_identity）会在 apply 之前拒绝任何
+# （tools/k8s/release.py 的 ensure_site_identity）会在 apply 之前拒绝任何
 # localhost / .example 之类的占位域名，并校验 RP ID 是网关主域名的可注册域后缀、
 # 各回调与预签名 host 与主域名一致——漏改会在发布时被直接指出，而不是上线后静默失效。
 apiVersion: v1
