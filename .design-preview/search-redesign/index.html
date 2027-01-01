@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>LKM 搜索页改版 · 设计预览</title>
+    <style>
+        :root {
+            --board-bg: #e8ece4;
+            --bar-bg: #102b21;
+            --bar-text: #f2f7e8;
+            --bar-muted: rgba(242, 247, 232, 0.58);
+            --lime: #d8f08f;
+            --line: rgba(20, 35, 28, 0.1);
+            --font: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html,
+        body {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        body {
+            background: var(--board-bg);
+            color: #14231c;
+            font-family: var(--font);
+            -webkit-font-smoothing: antialiased;
+        }
+
+        button {
+            font: inherit;
+            cursor: pointer;
+        }
+
+        button:focus-visible,
+        a:focus-visible {
+            outline: 2px solid var(--lime);
+            outline-offset: 2px;
+        }
+
+        .board-bar {
+            position: relative;
+            z-index: 5;
+            display: grid;
+            height: 64px;
+            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+            align-items: center;
+            gap: 20px;
+            padding: 0 24px;
+            background: var(--bar-bg);
+            color: var(--bar-text);
+            box-shadow: 0 8px 26px rgba(15, 43, 33, 0.16);
+        }
+
+        .board-brand {
+            display: flex;
+            min-width: 0;
+            align-items: center;
+            gap: 11px;
+        }
+
+        .brand-mark {
+            display: grid;
+            width: 34px;
+            height: 34px;
+            flex: 0 0 auto;
+            place-items: center;
+            border-radius: 11px;
+            background: var(--lime);
+            color: var(--bar-bg);
+        }
+
+        .brand-mark svg {
+            width: 19px;
+            height: 19px;
+            fill: none;
+            stroke: currentColor;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            stroke-width: 1.8;
+        }
+
+        .board-brand-copy {
+            display: flex;
+            min-width: 0;
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        .board-brand-copy strong {
+            overflow: hidden;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 0.01em;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .board-brand-copy span {
+            color: var(--bar-muted);
+            font-size: 10.5px;
+            letter-spacing: 0.03em;
+        }
+
+        .device-switch {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            padding: 4px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 13px;
+            background: rgba(255, 255, 255, 0.065);
+        }
+
+        .device-button {
+            display: inline-flex;
+            height: 34px;
+            align-items: center;
+            gap: 7px;
+            padding: 0 13px;
+            border: 0;
+            border-radius: 9px;
+            background: transparent;
+            color: var(--bar-muted);
+            font-size: 12px;
+            font-weight: 620;
+            white-space: nowrap;
+            transition: color 150ms ease, background 150ms ease;
+        }
+
+        .device-button svg {
+            width: 15px;
+            height: 15px;
+            fill: none;
+            stroke: currentColor;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            stroke-width: 1.8;
+        }
+
+        .device-button span {
+            font-size: 10px;
+            font-weight: 500;
+            opacity: 0.66;
+        }
+
+        .device-button:hover {
+            color: var(--bar-text);
+        }
+
+        .device-button.is-active {
+            background: var(--lime);
+            color: var(--bar-bg);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        }
+
+        .board-center {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        .page-picker {
+            position: relative;
+            display: inline-flex;
+            height: 42px;
+            align-items: center;
+            gap: 6px;
+            padding: 0 10px 0 11px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 13px;
+            background: rgba(255, 255, 255, 0.065);
+            color: var(--bar-muted);
+            font-size: 10.5px;
+            white-space: nowrap;
+        }
+
+        .page-picker select {
+            appearance: none;
+            -webkit-appearance: none;
+            padding: 0 18px 0 0;
+            border: 0;
+            outline: 0;
+            background: transparent;
+            color: var(--bar-text);
+            font-family: inherit;
+            font-size: 11.8px;
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        .page-picker select option {
+            background: #fffefa;
+            color: #14231c;
+        }
+
+        .page-picker svg {
+            position: absolute;
+            right: 8px;
+            width: 13px;
+            height: 13px;
+            fill: none;
+            stroke: var(--bar-muted);
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            stroke-width: 1.9;
+            pointer-events: none;
+        }
+
+        .board-actions {
+            display: flex;
+            min-width: 0;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 8px;
+        }
+
+        .board-hint {
+            margin-right: 4px;
+            overflow: hidden;
+            color: var(--bar-muted);
+            font-size: 10.5px;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .board-action {
+            display: inline-flex;
+            height: 34px;
+            flex: 0 0 auto;
+            align-items: center;
+            gap: 5px;
+            padding: 0 11px;
+            border: 1px solid rgba(255, 255, 255, 0.13);
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.04);
+            color: var(--bar-text);
+            font-size: 11.5px;
+            font-weight: 600;
+            text-decoration: none;
+            white-space: nowrap;
+            transition: background 150ms ease, border-color 150ms ease;
+        }
+
+        .board-action:hover {
+            border-color: rgba(255, 255, 255, 0.26);
+            background: rgba(255, 255, 255, 0.1);
+        }
+
+        .board-action svg {
+            width: 14px;
+            height: 14px;
+            fill: none;
+            stroke: currentColor;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            stroke-width: 1.8;
+        }
+
+        .stage {
+            position: relative;
+            display: flex;
+            width: 100%;
+            height: calc(100vh - 64px);
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            overflow: hidden;
+            background:
+                radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.6), transparent 36rem),
+                radial-gradient(rgba(15, 59, 46, 0.12) 0.75px, transparent 0.75px),
+                var(--board-bg);
+            background-size: auto, 20px 20px, auto;
+        }
+
+        .frame-box {
+            position: relative;
+            flex: 0 0 auto;
+            overflow: hidden;
+            border: 1px solid rgba(20, 35, 28, 0.12);
+            border-radius: 16px;
+            background: #f3f5ef;
+            box-shadow: 0 30px 80px rgba(15, 43, 33, 0.2), 0 4px 14px rgba(15, 43, 33, 0.08);
+            transition: width 260ms ease, height 260ms ease;
+        }
+
+        .frame-box iframe {
+            position: absolute;
+            top: 0;
+            left: 0;
+            display: block;
+            border: 0;
+            background: #f3f5ef;
+            transform-origin: top left;
+            transition: width 260ms ease, height 260ms ease, transform 260ms ease;
+        }
+
+        .frame-box.is-mobile {
+            border-radius: 28px;
+        }
+
+        .stage-note {
+            position: absolute;
+            bottom: 14px;
+            left: 50%;
+            z-index: 2;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 11px;
+            border: 1px solid rgba(20, 35, 28, 0.07);
+            border-radius: 999px;
+            background: rgba(255, 254, 250, 0.8);
+            color: #64746c;
+            font-size: 10.5px;
+            white-space: nowrap;
+            transform: translateX(-50%);
+            backdrop-filter: blur(10px);
+        }
+
+        .stage-note i {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #9fbd53;
+        }
+
+        @media (max-width: 980px) {
+            .board-hint {
+                display: none;
+            }
+
+            .device-button span {
+                display: none;
+            }
+
+            .page-picker > span {
+                display: none;
+            }
+        }
+
+        @media (max-width: 680px) {
+            .board-bar {
+                grid-template-columns: auto 1fr auto;
+                gap: 8px;
+                padding: 0 10px;
+            }
+
+            .board-brand-copy {
+                display: none;
+            }
+
+            .device-switch {
+                justify-self: center;
+            }
+
+            .device-button {
+                padding: 0 10px;
+            }
+
+            .board-action span {
+                display: none;
+            }
+
+            .board-action {
+                padding: 0 9px;
+            }
+
+            .stage {
+                padding: 12px;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                transition-duration: 0.001ms !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <header class="board-bar">
+        <div class="board-brand">
+            <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"></circle><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"></path></svg>
+            </span>
+            <span class="board-brand-copy">
+                <strong>探索搜索页改版</strong>
+                <span>LKM · 设计预览 06</span>
+            </span>
+        </div>
+
+        <div class="board-center">
+            <div class="device-switch" role="tablist" aria-label="预览设备">
+                <button class="device-button is-active" type="button" role="tab" aria-selected="true" data-view="desktop">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg>
+                    桌面端 <span>1440 × 900</span>
+                </button>
+                <button class="device-button" type="button" role="tab" aria-selected="false" data-view="mobile">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"></rect><path d="M11 18.5h2"></path></svg>
+                    手机端 <span>390 × 844</span>
+                </button>
+            </div>
+            <label class="page-picker" title="切换预览所在页面，测试上下文搜索">
+                <span>页面</span>
+                <select id="pageSelect" aria-label="当前预览页面">
+                    <option value="search">搜索</option>
+                    <option value="explore">探索</option>
+                    <option value="dashboard">仪表盘</option>
+                    <option value="chat">聊天</option>
+                    <option value="projects">项目</option>
+                    <option value="columns">专栏</option>
+                </select>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </label>
+        </div>
+
+        <div class="board-actions">
+            <span class="board-hint">切换页面后点击顶部搜索框，试试上下文搜索与返回</span>
+            <button class="board-action" id="resetButton" type="button" title="恢复默认演示状态">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6"></path><path d="M5.5 15a8 8 0 1 0 1.2-7.7L4 10"></path></svg>
+                <span>重置演示</span>
+            </button>
+            <a class="board-action" href="search-canvas.html" target="_blank" rel="noopener" title="在新标签页打开可交互预览">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7"></path><path d="M8 7h9v9"></path></svg>
+                <span>独立打开</span>
+            </a>
+        </div>
+    </header>
+
+    <main class="stage" id="stage">
+        <div class="frame-box" id="frameBox">
+            <iframe id="previewFrame" src="search-canvas.html" title="LKM 搜索页可交互预览" loading="eager"></iframe>
+        </div>
+        <div class="stage-note"><i></i><span id="stageLabel">桌面端 · 1440 × 900 · 静态设计预览，不含真实搜索数据</span></div>
+    </main>
+
+    <script>
+        (() => {
+            const frame = document.getElementById("previewFrame");
+            const box = document.getElementById("frameBox");
+            const stage = document.getElementById("stage");
+            const stageLabel = document.getElementById("stageLabel");
+            const buttons = Array.from(document.querySelectorAll(".device-button"));
+            const pageSelect = document.getElementById("pageSelect");
+            const sizes = {
+                desktop: { width: 1440, height: 900, label: "桌面端 · 1440 × 900" },
+                mobile: { width: 390, height: 844, label: "手机端 · 390 × 844" },
+            };
+            let currentView = "desktop";
+
+            function fit() {
+                const size = sizes[currentView];
+                const horizontalPadding = window.innerWidth <= 680 ? 24 : 48;
+                const availableWidth = Math.max(stage.clientWidth - horizontalPadding, 240);
+                const availableHeight = Math.max(stage.clientHeight - 68, 320);
+                const scale = Math.min(1, availableWidth / size.width, availableHeight / size.height);
+                box.style.width = `${Math.round(size.width * scale)}px`;
+                box.style.height = `${Math.round(size.height * scale)}px`;
+                frame.style.width = `${size.width}px`;
+                frame.style.height = `${size.height}px`;
+                frame.style.transform = `scale(${scale})`;
+            }
+
+            function setView(view) {
+                if (!sizes[view]) return;
+                currentView = view;
+                box.classList.toggle("is-mobile", view === "mobile");
+                buttons.forEach((button) => {
+                    const active = button.dataset.view === view;
+                    button.classList.toggle("is-active", active);
+                    button.setAttribute("aria-selected", String(active));
+                });
+                stageLabel.textContent = `${sizes[view].label} · 静态设计预览，不含真实搜索数据`;
+                fit();
+                try {
+                    window.history.replaceState(null, "", `#${view}`);
+                } catch (_) {
+                    /* Hash updates are optional. */
+                }
+            }
+
+            buttons.forEach((button) => {
+                button.addEventListener("click", () => setView(button.dataset.view));
+            });
+
+            pageSelect.addEventListener("change", () => {
+                frame.contentWindow.postMessage({ type: "lkm-preview-page", page: pageSelect.value }, "*");
+            });
+
+            document.getElementById("resetButton").addEventListener("click", () => {
+                frame.contentWindow.postMessage({ type: "lkm-preview-reset" }, "*");
+                pageSelect.value = "search";
+            });
+
+            window.addEventListener("message", (event) => {
+                if (!event.data || event.data.type !== "lkm-preview-page-changed") return;
+                const nextPage = event.data.page;
+                if (Array.from(pageSelect.options).some((option) => option.value === nextPage)) {
+                    pageSelect.value = nextPage;
+                }
+            });
+
+            window.addEventListener("resize", fit);
+            window.addEventListener("orientationchange", () => window.setTimeout(fit, 80));
+            frame.addEventListener("load", fit);
+
+            const initialView = window.location.hash === "#mobile" ? "mobile" : "desktop";
+            setView(initialView);
+        })();
+    </script>
+</body>
+</html>
